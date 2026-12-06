@@ -54,22 +54,22 @@
 `target/linux/zte/image/**/*.mk` 中扫描 `TARGET_DEVICES +=` 自动得出，
 **仓库新增机型时无需修改本仓库的任何文件**。当前共 14 款：
 
-| 机型 slug | 定义位置 |
-| :--- | :--- |
-| `zte_zxslc-sr1010` | `image/routers.mk` |
-| `zte_zxslc-sr1010-max` | `image/routers.mk` |
-| `star_sg350h` | `image/pon-onus.mk` |
-| `cmdc_hx5-9salite` | `image/pon-onus.mk` |
-| `zte_f7005mv3` | `image/pon-onus.mk` |
-| `zte_g7615` | `image/pon-onus.mk` |
-| `zte_g7615av5` | `image/boards/community/` |
-| `zte_g7615v2` | `image/boards/community/` |
-| `zte_f7015tv3` | `image/boards/community/` |
-| `zte_f7015uv3b` | `image/boards/community/` |
-| `zte_f7615uv3b` | `image/boards/community/` |
-| `skyworth_sk-d840n` | `image/boards/community/` |
-| `skyworth_sk-d849n-cu` | `image/boards/community/` |
-| `zte_g7715v5` | `image/boards/community/` |
+| 机型型号 | 机型 slug | 定义位置 |
+| :--- | :--- | :--- |
+| ZTE ZXSLC SR1010 | `zte_zxslc-sr1010` | `image/routers.mk` |
+| ZTE ZXSLC SR1010 Max | `zte_zxslc-sr1010-max` | `image/routers.mk` |
+| STAR SG350H | `star_sg350h` | `image/pon-onus.mk` |
+| CMDC HX5-9saLite | `cmdc_hx5-9salite` | `image/pon-onus.mk` |
+| ZTE ZXHN F7005MV3 | `zte_f7005mv3` | `image/pon-onus.mk` |
+| ZTE ZXHN G7615 | `zte_g7615` | `image/pon-onus.mk` |
+| ZTE ZXHN G7615AV5 | `zte_g7615av5` | `image/boards/community/` |
+| ZTE ZXHN G7615V2 | `zte_g7615v2` | `image/boards/community/` |
+| ZTE ZXHN F7015TV3 | `zte_f7015tv3` | `image/boards/community/` |
+| ZTE ZXHN F7015UV3b | `zte_f7015uv3b` | `image/boards/community/` |
+| ZTE ZXHN F7615UV3b | `zte_f7615uv3b` | `image/boards/community/` |
+| Skyworth SK-D840N | `skyworth_sk-d840n` | `image/boards/community/` |
+| Skyworth SK-D849N CU | `skyworth_sk-d849n-cu` | `image/boards/community/` |
+| ZTE ZXHN G7715V5 | `zte_g7715v5` | `image/boards/community/` |
 
 ## 额外软件包
 
