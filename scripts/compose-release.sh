@@ -15,8 +15,13 @@ NAME="${3:?用法: compose-release.sh <产物根目录> <发布标签> <发布�
 echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
-find "$ASSETS" -mindepth 2 -type f -exec mv -n {} "$ASSETS/" \;
-find "$ASSETS" -mindepth 1 -type d -empty -delete
+# 只展平需要发布的文件；packages/ 下的 kmods/ 与 target/ 是给 ci-artifact 分支用的
+# 原始包，不进 Release，直接丢弃以免污染附件列表。
+find "$ASSETS" -mindepth 2 -type f \
+  \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' \
+     -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \) \
+  -exec mv -n {} "$ASSETS/" \;
+find "$ASSETS" -mindepth 1 -type d -exec rm -rf {} + 2>/dev/null || true
 
 n=$(find "$ASSETS" -maxdepth 1 -type f ! -name README.md ! -name sha256sums.txt | wc -l)
 if [ "$n" -eq 0 ]; then
