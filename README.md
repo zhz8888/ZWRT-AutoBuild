@@ -92,37 +92,6 @@ Aurora 被设为默认 LuCI 主题，`luci-theme-bootstrap` 与 `luci-theme-desi
 `luci.main.mediaurlbase` 指向 `/luci-static/design`。`/etc/uci-defaults`
 按文件名字母序执行，因此生成 `zz-99-zwrt-aurora` 覆盖层，保证排在最后执行。
 
-## 为什么镜像与软件包必须一次构建
-
-这是本流水线最关键的设计约束，不是可以随意拆分的两个任务。
-
-kmod 包把内核版本与 vermagic 写进了硬依赖（ZWRT 源码 `include/kernel.mk`）：
-
-```make
-EXTRA_DEPENDS:=kernel (=$(LINUX_VERSION)~$(LINUX_VERMAGIC)-r$(LINUX_RELEASE))
-```
-
-而 vermagic 是内核 `.config` 的 md5（`include/kernel-defaults.mk`）：
-
-```make
-grep '=[ym]' $(LINUX_DIR)/.config.set | LC_ALL=C sort | $(MKHASH) md5 > $(LINUX_DIR)/.vermagic
-```
-
-`CONFIG_ALL_KMODS=y` 会让所有 kmod 的 `KCONFIG` 从 `is not set` 变成 `=m`，
-进而改变 `.config.set`，**vermagic 随之改变**。
-
-因此若把镜像与软件包拆成两次构建、且一边开 `ALL_KMODS` 另一边没开，
-两者 vermagic 不同，`opkg` / `apk` 会直接拒装：
-
-```
-satisfy_dependencies_for: Cannot satisfy dependency for package kmod-xxx
-```
-
-本仓库的做法是**单次构建、一份 `.config`、同时产出全部产物**，
-从根本上保证镜像里的 `kernel` 与 `dist/` 里 kmod 包的 vermagic 一致。
-
-关闭 `build_packages` 时只出镜像、不发布软件包仓库，此时也不存在该问题。
-
 ## 产物
 
 Release 中会包含：
@@ -159,19 +128,6 @@ zwrt-kmods-*.tar.gz
 | 名称 | `CI <YYYMMDD_HHmmss>` | `CI 20261206_183852` |
 
 手动指定 `release_tag` 时沿用该标签，名称仍按同一时刻的北京时间生成。
-
-## 依赖
-
-工作流使用的 Action 均为支持 **Node.js 24** 运行时的最新稳定大版本：
-
-| Action | 版本 |
-| :--- | :--- |
-| `actions/checkout` | `v7` |
-| `actions/cache` | `v6` |
-| `actions/upload-artifact` | `v7` |
-| `actions/download-artifact` | `v8` |
-
-> `download-artifact` v8 起，摘要校验失败默认报错而非仅告警，用于保障产物完整性。
 
 ## 本地复现
 
