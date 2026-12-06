@@ -157,11 +157,25 @@ targets/zte/zx279133/
 ├── profiles.json
 ├── packages/                                     Target 软件包
 │   ├── *.apk
-│   └── packages.adb
+│   ├── packages.adb
+│   └── index.json
 └── kmods/<内核版本>-<发布号>-<vermagic>/          内核模块
     ├── kmod-*.apk
-    └── packages.adb
+    ├── packages.adb
+    └── index.json
 ```
+
+每个包目录带两份索引，用途不同：
+
+| 文件 | 格式 | 用途 |
+| :--- | :--- | :--- |
+| `packages.adb` | apk 原生二进制索引 | 固件里的 apk 直接消费 |
+| `index.json` | `{version, architecture, packages:{名: 版本}}` | 自建包服务器快速检索 |
+
+`index.json` 由 ZWRT 自带的 `scripts/make-index-json.py` 从 `packages.adb` 派生，
+与 immortalwrt 官方仓库格式一致（version 2，包名已剥离 ABI 版本后缀）。
+它**只放在各包目录下，不放在分支根目录** —— 该格式单文件只描述单一架构与单一索引，
+而 kmod 还绑定 vermagic，合并成一份会丢失这个关键维度。
 
 `kmods/` 子目录名由内核版本、发布号与 vermagic 三段拼成（如 `7.3.7-1-a1b2c3d4e5f6a7b8`），
 与官方一致 —— kmod 只能安装到 vermagic 完全相同的内核上，三段缺一不可。
