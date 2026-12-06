@@ -47,20 +47,19 @@ mkdir -p "$TARGET_DIR/packages" "$TARGET_DIR/kmods/$KMOD_DIR"
 # 固件镜像直接放在 targets/zte/zx279133/ 下，与官方 targets 目录一致
 cp -a "$SRC/images/." "$TARGET_DIR/"
 # Target 软件包与 kmod 分开放，各自带自己的索引。
-# SRC/kmods 下按内核版本分子目录，这里把内容展平到官方格式的 kmods/<三段名>/ 下
+# SRC/kmods 下按内核版本分子目录，这里把内容展平到官方格式的 kmods/<三段名>/ 下。
+# packages.adb 与 index.json 均由 pack-packages.sh 用编译树的 apk 工具生成，
+# 这里只负责搬运，不再重建 —— 重建会用到版本可能不同的宿主 apk，
+# 且会覆盖掉与软件包版本严格对应的原索引。
 cp -a "$SRC/target/." "$TARGET_DIR/packages/"
 find "$SRC/kmods" -type f \( -name '*.apk' -o -name 'packages.adb' -o -name 'index.json' \) \
   -exec cp -a {} "$TARGET_DIR/kmods/$KMOD_DIR/" \;
 
-# 生成 apk 索引（packages.adb），文件名与 ZWRT 构建系统一致
-# 优先用构建机上的 apk 工具；没有就退化为按文件名排序的空索引提示
-if command -v apk >/dev/null 2>&1; then
-  for d in "$TARGET_DIR/packages" "$TARGET_DIR/kmods/$KMOD_DIR"; do
-    ( cd "$d" && apk mkndx --output packages.adb ./*.apk ) || true
-  done
-else
-  echo "::warning::未找到 apk 工具，packages.adb 索引未生成；仍可直接按文件名取包"
-fi
+# 索引缺失不阻断发布，只告警：包仍可按文件名直接取用
+for d in "$TARGET_DIR/packages" "$TARGET_DIR/kmods/$KMOD_DIR"; do
+  [ -f "$d/packages.adb" ] || echo "::warning::$d 缺少 packages.adb"
+  [ -f "$d/index.json" ]   || echo "::warning::$d 缺少 index.json"
+done
 
 # 校验和覆盖全部产物文件；排除 .git 与自身，避免自引用
 find . -path ./.git -prune -o -type f ! -name sha256sums.txt -print0 \
