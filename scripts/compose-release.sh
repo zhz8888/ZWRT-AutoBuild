@@ -35,8 +35,21 @@ fi
     | sort -z | xargs -0 -r sha256sum > sha256sums.txt )
 cat "$ASSETS/sha256sums.txt"
 
+# 提交哈希由 build job 解析后经 build-meta.env 传过来；缺失时降级显示 unknown，
+# 不能让发布说明因为取不到哈希而失败。
+SHA="${ZWRT_SHA:-unknown}"
+SHA_SHORT="${ZWRT_SHA_SHORT:-unknown}"
+REF_RESOLVED="${ZWRT_REF_RESOLVED:-${ZWRT_REF:-unknown}}"
+KVER="${ZWRT_KVER:-unknown}"
+
 {
-  echo "由 \`${ZWRT_REPOSITORY}\` @ \`${ZWRT_REF}\` 构建。"
+  echo "由 \`${ZWRT_REPOSITORY}\` 构建。"
+  echo ""
+  echo "| 项目 | 值 |"
+  echo "| :--- | :--- |"
+  echo "| ZWRT 引用 | \`${REF_RESOLVED}\` |"
+  echo "| 提交哈希 | \`${SHA}\` |"
+  echo "| 内核版本 | \`${KVER}\` |"
   echo ""
   echo "* \`*-squashfs-sysupgrade.bin\` / \`*-initramfs.itb\` —— 固件镜像，每台设备一套"
   echo "* \`zwrt-packages-*.tar.gz\` —— 全量 aarch64_cortex-a53 用户态软件包仓库"

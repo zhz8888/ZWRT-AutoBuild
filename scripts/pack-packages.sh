@@ -119,13 +119,17 @@ cp -a "$STAGE/kmods" "$DIST/kmods"
 mkdir -p "$DIST/target"
 cp -a "$STAGE/packages/$ARCH/target/." "$DIST/target/"
 
-# 内核版本、发布号与 vermagic 需跨 job 传递（环境变量不共享），
-# 写进产物目录随 artifact 一起上传，供分支发布步骤读取。
+# 内核版本、发布号、vermagic 与 ZWRT 提交哈希需跨 job 传递
+# （环境变量不共享），写进产物目录随 artifact 一起上传，
+# 供 release 与分支发布步骤读取。
 {
   echo "ZWRT_KVER=$kver"
   echo "ZWRT_KREL=$krel"
   echo "ZWRT_VERMAGIC=$vermagic"
   echo "ZWRT_STAMP=$stamp"
+  echo "ZWRT_SHA=${ZWRT_SHA:-unknown}"
+  echo "ZWRT_SHA_SHORT=${ZWRT_SHA_SHORT:-unknown}"
+  echo "ZWRT_REF_RESOLVED=${ZWRT_REF_RESOLVED:-unknown}"
 } > "$DIST/build-meta.env"
 
 ( cd "$DIST" && sha256sum -- *.tar.gz > sha256sums.txt && cat sha256sums.txt )

@@ -73,6 +73,7 @@ find . -path ./.git -prune -o -type f ! -name sha256sums.txt -print0 \
   echo "- 内核版本：\`$KMOD_DIR\`"
   echo "- 目标架构：\`aarch64_cortex-a53\`"
   echo "- 生成时间：$(TZ=Asia/Shanghai date +%Y-%m-%dT%H:%M:%S%z)"
+  echo "- ZWRT 提交：\`${ZWRT_SHA:-unknown}\`"
   echo "- 触发的提交：${GITHUB_SHA:-unknown}"
   echo ""
   echo "## 目录布局"
