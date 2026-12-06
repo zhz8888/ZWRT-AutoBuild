@@ -14,6 +14,7 @@
 ├── scripts/                              # 构建逻辑，可脱离 CI 单独运行
 │   ├── free-disk.sh                      # 释放运行器磁盘空间
 │   ├── install-deps.sh                   # 安装宿主编译依赖
+│   ├── resolve-commit.sh                 # 把 ZWRT 引用固化为提交哈希
 │   ├── prepare-tree.sh                   # 克隆外部软件包仓库、更新安装 feeds
 │   ├── aurora-default-theme.sh           # 把 Aurora 设为默认 LuCI 主题
 │   ├── gen-config.py                     # 扫描机型、生成 .config
@@ -49,6 +50,19 @@
 | `devices` | 空 | 机型 slug，空格分隔；留空表示构建全部机型 |
 | `build_packages` | `true` | 是否同时编出全量软件包与内核模块仓库 |
 | `release_tag` | 空 | 发布标签，留空则自动使用 `CI_<北京时间>` |
+
+## 提交哈希固化
+
+编译耗时数小时。若直接用分支名（默认 `master`）检出，期间上游推送新提交会导致：
+产物与记录的哈希对不上，同一条工作流两次运行也可能编出不同的代码。
+
+因此构建开始前会先执行 [scripts/resolve-commit.sh](scripts/resolve-commit.sh)，
+用 `git ls-remote` 把 `ref` 输入解析成 40 位提交哈希，后续检出与记录一律使用该哈希。
+
+解析支持分支名、附注标签（`^{}` 解引用到提交）、轻量标签与完整哈希；
+已是完整哈希时跳过网络查询。解析失败会直接终止工作流，而不是退回分支名。
+
+该哈希会显示在 Release 说明与 `ci-artifact` 分支的 `BUILD-INFO.md` 中。
 
 ## 支持的机型
 
