@@ -14,7 +14,7 @@
 ├── scripts/                              # 构建逻辑，可脱离 CI 单独运行
 │   ├── free-disk.sh                      # 释放运行器磁盘空间
 │   ├── install-deps.sh                   # 安装宿主编译依赖
-│   ├── prepare-tree.sh                   # 克隆 Aurora 主题、更新安装 feeds
+│   ├── prepare-tree.sh                   # 克隆外部软件包仓库、更新安装 feeds
 │   ├── aurora-default-theme.sh           # 把 Aurora 设为默认 LuCI 主题
 │   ├── gen-config.py                     # 扫描机型、生成 .config
 │   ├── validate-config.sh                # 校验配置并执行 defconfig
@@ -82,6 +82,11 @@
 - `luci-app-fwupdate` —— 基于 GitHub Releases 的固件在线升级
 - `luci-theme-aurora` —— 外部主题，[eamonxg/luci-theme-aurora](https://github.com/eamonxg/luci-theme-aurora)
 - `luci-app-aurora-config` —— 外部主题配置界面，[eamonxg/luci-app-aurora-config](https://github.com/eamonxg/luci-app-aurora-config)
+- `luci-app-lucky` —— Lucky 的 LuCI 管理界面，[gdy666/luci-app-lucky](https://github.com/gdy666/luci-app-lucky)
+- `lucky` —— Lucky 主程序（端口转发 / DDNS / 反代 / ACME），同一仓库提供
+
+外部仓库由 [scripts/prepare-tree.sh](scripts/prepare-tree.sh) 克隆到 `package/external/`，
+包扫描器会递归发现其中的 Makefile，无需手动登记每个包。
 
 `defconfig` 之后会逐个校验这些包没有被依赖裁剪掉，缺失即报错。
 
@@ -172,10 +177,11 @@ targets/zte/zx279133/
 git clone --depth 1 https://github.com/fxfall/ZWRT.git zwrt
 export AURORA_THEME_REPO=https://github.com/eamonxg/luci-theme-aurora.git
 export AURORA_CONFIG_REPO=https://github.com/eamonxg/luci-app-aurora-config.git
+export LUCKY_REPO=https://github.com/gdy666/luci-app-lucky.git
 bash scripts/prepare-tree.sh zwrt
 
 # 2. 生成配置（EXTRA_PACKAGES / DEVICES_INPUT / BUILD_ALL_PACKAGES 可选）
-export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config"
+export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
 export BUILD_ALL_PACKAGES=1
 python3 scripts/gen-config.py zwrt
 bash scripts/validate-config.sh zwrt
