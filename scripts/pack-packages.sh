@@ -78,10 +78,16 @@ if [ -d "$TDIR/packages" ]; then
     -exec cp -a {} "$STAGE/packages/$ARCH/target/" \;
 fi
 
-# 为 target/ 与 kmods/ 各生成一份 packages.adb 索引。
+# 为 target/ 与 kmods/ 各生成两份索引：
+#   packages.adb  apk 原生索引，固件里的 apk 直接消费
+#   index.json    {architecture, packages:{名: 版本}} 扁平表，供自建包服务器快速检索
 # 优先用编译树自带的 apk 工具（与生成软件包时同一版本），避免依赖宿主环境。
 APK_BIN="$ROOT/staging_dir/host/bin/apk"
 [ -x "$APK_BIN" ] || APK_BIN="$(command -v apk || true)"
+
+# 官方用 scripts/make-index-json.py 从 packages.adb 派生 index.json，这里复用同一脚本，
+# 保证格式与上游完全一致（version 2，包名已剥离 ABI 版本后缀）。
+INDEX_JSON_PY="$ROOT/scripts/make-index-json.py"
 
 mkindex() {
   dir="$1"
@@ -89,12 +95,34 @@ mkindex() {
   if ! ls "$dir"/*.apk >/dev/null 2>&1; then
     return 0
   fi
-  if [ -n "$APK_BIN" ] && [ -x "$APK_BIN" ]; then
-    ( cd "$dir" && "$APK_BIN" mkndx --allow-untrusted --output packages.adb ./*.apk ) \
-      && echo "已生成索引: $dir/packages.adb" \
-      || echo "::warning::生成索引失败: $dir"
+  if [ -z "$APK_BIN" ] || [ ! -x "$APK_BIN" ]; then
+    echo "::warning::未找到 apk 工具，$dir 缺少 packages.adb 与 index.json 索引"
+    return 0
+  fi
+
+  if ! ( cd "$dir" && "$APK_BIN" mkndx --allow-untrusted --output packages.adb ./*.apk ); then
+    echo "::warning::生成 packages.adb 失败: $dir"
+    return 0
+  fi
+  echo "已生成索引: $dir/packages.adb"
+
+  # index.json 属于附加产物，生成失败不应影响 packages.adb 已就绪这一事实
+  if [ ! -f "$INDEX_JSON_PY" ]; then
+    echo "::warning::未找到 make-index-json.py，$dir 缺少 index.json"
+    return 0
+  fi
+  if [ ! -x "$(command -v python3 || true)" ]; then
+    echo "::warning::未找到 python3，$dir 缺少 index.json"
+    return 0
+  fi
+  if ( cd "$dir" \
+       && "$APK_BIN" adbdump --format json packages.adb \
+       | python3 "$INDEX_JSON_PY" -f apk -a "$ARCH" - > index.json.tmp ); then
+    mv "$dir/index.json.tmp" "$dir/index.json"
+    echo "已生成索引: $dir/index.json"
   else
-    echo "::warning::未找到 apk 工具，$dir 缺少 packages.adb 索引"
+    rm -f "$dir/index.json.tmp"
+    echo "::warning::生成 index.json 失败: $dir"
   fi
 }
 

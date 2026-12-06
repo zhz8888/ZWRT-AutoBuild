@@ -49,7 +49,7 @@ cp -a "$SRC/images/." "$TARGET_DIR/"
 # Target 软件包与 kmod 分开放，各自带自己的索引。
 # SRC/kmods 下按内核版本分子目录，这里把内容展平到官方格式的 kmods/<三段名>/ 下
 cp -a "$SRC/target/." "$TARGET_DIR/packages/"
-find "$SRC/kmods" -type f \( -name '*.apk' -o -name 'packages.adb' \) \
+find "$SRC/kmods" -type f \( -name '*.apk' -o -name 'packages.adb' -o -name 'index.json' \) \
   -exec cp -a {} "$TARGET_DIR/kmods/$KMOD_DIR/" \;
 
 # 生成 apk 索引（packages.adb），文件名与 ZWRT 构建系统一致
