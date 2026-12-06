@@ -72,6 +72,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
+      # 先检出本仓库，scripts/ 下的构建脚本都在这里；
+      # 工作流默认不会自动检出触发它的仓库，缺了这一步所有脚本调用都会失败。
+      - name: 检出本仓库
+        uses: actions/checkout@v7
+        with:
+          path: repo
+          fetch-depth: 1
+
       - name: 检出 ZWRT 源码
         uses: actions/checkout@v7
         with:
@@ -81,10 +89,10 @@ jobs:
           fetch-depth: 1
 
       - name: 释放运行器磁盘空间
-        run: bash scripts/free-disk.sh
+        run: bash repo/scripts/free-disk.sh
 
       - name: 安装宿主编译依赖
-        run: bash scripts/install-deps.sh
+        run: bash repo/scripts/install-deps.sh
 
       - name: 缓存 ccache 编译缓存
         uses: actions/cache@v6
@@ -109,10 +117,10 @@ jobs:
       - name: 准备源码树（feeds 与 Aurora 主题）
         env:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
-        run: bash scripts/prepare-tree.sh zwrt
+        run: bash repo/scripts/prepare-tree.sh zwrt
 
       - name: 设置 Aurora 为默认 LuCI 主题
-        run: bash scripts/aurora-default-theme.sh zwrt
+        run: bash repo/scripts/aurora-default-theme.sh zwrt
 
       - name: 生成 .config
         env:
@@ -124,23 +132,23 @@ jobs:
             BUILD_ALL_PACKAGES=0
           fi
           export BUILD_ALL_PACKAGES
-          python3 scripts/gen-config.py zwrt
+          python3 repo/scripts/gen-config.py zwrt
 
       - name: 校验配置并执行 defconfig
-        run: bash scripts/validate-config.sh zwrt
+        run: bash repo/scripts/validate-config.sh zwrt
 
       - name: 预下载源码包
-        run: bash scripts/download-sources.sh zwrt
+        run: bash repo/scripts/download-sources.sh zwrt
 
       - name: 编译（make world）
         id: build
-        run: bash scripts/build.sh zwrt build.log
+        run: bash repo/scripts/build.sh zwrt build.log
 
       - name: 收集固件镜像
-        run: bash scripts/collect-images.sh zwrt out/images
+        run: bash repo/scripts/collect-images.sh zwrt out/images
 
       - name: 打包软件包与内核模块仓库
-        run: bash scripts/pack-packages.sh zwrt dist
+        run: bash repo/scripts/pack-packages.sh zwrt dist
 
       - name: 上传镜像产物
         uses: actions/upload-artifact@v7
@@ -205,6 +213,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: 检出本仓库
+        uses: actions/checkout@v7
+        with:
+          path: repo
+          fetch-depth: 1
+
       - name: 下载镜像产物
         uses: actions/download-artifact@v8
         with:
@@ -238,7 +252,7 @@ jobs:
       - name: 整理发布产物并生成校验和
         id: compose
         run: |
-          bash scripts/compose-release.sh assets \
+          bash repo/scripts/compose-release.sh assets \
             "${{ steps.stamp.outputs.tag }}" \
             "${{ steps.stamp.outputs.name }}"
 
@@ -246,7 +260,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          bash scripts/publish-release.sh assets \
+          bash repo/scripts/publish-release.sh assets \
             "${{ steps.stamp.outputs.tag }}" \
             "${{ steps.stamp.outputs.name }}" \
             "${GITHUB_REPOSITORY}"
