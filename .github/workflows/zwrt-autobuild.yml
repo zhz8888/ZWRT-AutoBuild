@@ -82,11 +82,18 @@ jobs:
           path: repo
           fetch-depth: 1
 
+      # 先把引用固化成提交哈希再检出：编译耗时数小时，若直接用分支名，
+      # 期间上游推送新提交会让产物与记录的哈希对不上。
+      - name: 解析 ZWRT 提交哈希
+        id: resolve
+        run: bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "${ZWRT_REF}"
+
       - name: 检出 ZWRT 源码
         uses: actions/checkout@v7
         with:
           repository: ${{ env.ZWRT_REPOSITORY }}
-          ref: ${{ env.ZWRT_REF }}
+          # 用上一步解析出的哈希，而不是可能变动的分支名
+          ref: ${{ steps.resolve.outputs.sha }}
           path: zwrt
           fetch-depth: 1
 
@@ -234,6 +241,17 @@ jobs:
         with:
           name: packages
           path: assets/packages
+
+      # 内核版本与 ZWRT 提交哈希由 build job 写在 build-meta.env 里，
+      # 环境变量不跨 job 共享，需从这里读回供发布说明使用。
+      - name: 读取构建元数据
+        run: |
+          if [ -f assets/packages/build-meta.env ]; then
+            cat assets/packages/build-meta.env >> "$GITHUB_ENV"
+            cat assets/packages/build-meta.env
+          else
+            echo "::warning::缺少 build-meta.env，发布说明中的提交哈希将显示为 unknown"
+          fi
 
       # 标签与名称都按北京时间生成：CI_<YYYMMDD_HHmmss> / CI <YYYMMDD_HHmmss>。
       # 手动指定 release_tag 时沿用该标签，名称仍按同一时刻的北京时间生成。
