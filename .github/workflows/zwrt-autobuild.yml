@@ -164,7 +164,8 @@ jobs:
         continue-on-error: true
         with:
           name: packages
-          path: dist/*
+          # dist/ 下既有 tar.gz，也有 kmods/ 与 target/ 两个原始包目录，需整目录上传
+          path: dist/
           if-no-files-found: warn
           compression-level: 0
           retention-days: 7
@@ -264,3 +265,101 @@ jobs:
             "${{ steps.stamp.outputs.tag }}" \
             "${{ steps.stamp.outputs.name }}" \
             "${GITHUB_REPOSITORY}"
+
+  # -------------------------------------------------------------------------
+  # 把固件镜像、全量 kmod 与全量 Target 软件包推送到 ci-artifact/<北京时间> 分支。
+  # 分支名中的时间是北京时间，格式 YYYYMMDD-HHmmss。
+  # -------------------------------------------------------------------------
+  artifact-branch:
+    name: 上传产物到分支
+    needs: [build]
+    if: >-
+      always() &&
+      needs.build.result == 'success' &&
+      !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出本仓库
+        uses: actions/checkout@v7
+        with:
+          path: repo
+          fetch-depth: 1
+
+      - name: 下载镜像产物
+        uses: actions/download-artifact@v8
+        with:
+          name: images
+          path: assets/images
+
+      - name: 下载软件包产物
+        uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: assets/packages
+
+      # 分支名与展示时间都按北京时间生成，不依赖运行器时区。
+      - name: 计算北京时间分支名
+        id: stamp
+        run: |
+          BJ_TIME="$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)"
+          BRANCH="ci-artifact/${BJ_TIME}"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "北京时间：$BJ_TIME"
+          echo "分支：$BRANCH"
+
+      # 把下载下来的产物整理成 publish-branch.sh 期望的布局：
+      #   images/  kmods/  target/
+      - name: 整理产物目录
+        run: |
+          # 内核版本 / 发布号 / vermagic 由 build job 写在 build-meta.env 里，
+          # 环境变量不跨 job 共享，需从这里读回供分支脚本使用。
+          if [ -f assets/packages/build-meta.env ]; then
+            cat assets/packages/build-meta.env >> "$GITHUB_ENV"
+            cat assets/packages/build-meta.env
+          else
+            echo "::error::缺少 build-meta.env，无法确定 kmods 目录名"
+            exit 1
+          fi
+          mkdir -p staging
+          mv assets/images staging/images
+          if [ -d assets/packages/kmods ]; then
+            mv assets/packages/kmods staging/kmods
+          else
+            echo "::error::产物中缺少 kmods 目录"
+            exit 1
+          fi
+          if [ -d assets/packages/target ]; then
+            mv assets/packages/target staging/target
+          else
+            echo "::error::产物中缺少 target 目录"
+            exit 1
+          fi
+          echo "镜像 $(find staging/images -type f | wc -l) 个"
+          echo "kmod $(find staging/kmods -type f | wc -l) 个"
+          echo "target $(find staging/target -type f | wc -l) 个"
+
+      - name: 推送到 ci-artifact 分支
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash repo/scripts/publish-branch.sh staging \
+            "${{ steps.stamp.outputs.branch }}" \
+            "${GITHUB_REPOSITORY}"
+
+      # 每次构建都新建分支，仓库体积会持续增长，只保留最近 4 个。
+      - name: 清理历史产物分支
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash repo/scripts/prune-branches.sh "${GITHUB_REPOSITORY}" 4
+
+      - name: 写入任务摘要
+        if: always()
+        run: |
+          {
+            echo "### 产物分支"
+            echo ""
+            echo "- 分支：`${{ steps.stamp.outputs.branch }}`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -23,7 +23,9 @@
 │   ├── collect-images.sh                 # 收集固件镜像
 │   ├── pack-packages.sh                  # 打包软件包与内核模块仓库
 │   ├── compose-release.sh                # 展平产物、生成校验和与说明
-│   └── publish-release.sh                # 创建或替换 GitHub Release
+│   ├── publish-release.sh                # 创建或替换 GitHub Release
+│   ├── publish-branch.sh                 # 推送产物到 ci-artifact 分支
+│   └── prune-branches.sh                 # 清理历史 ci-artifact 分支
 ├── .gitattributes                        # 锁定 LF 换行
 ├── LICENSE
 └── README.md
@@ -94,6 +96,10 @@ Aurora 被设为默认 LuCI 主题，`luci-theme-bootstrap` 与 `luci-theme-desi
 
 ## 产物
 
+产物有两条发布渠道：GitHub Release（固件 + 压缩包）与 `ci-artifact/<北京时间>` 分支（固件 + 原始 `.apk`）。
+
+### GitHub Release
+
 Release 中会包含：
 
 | 文件 | 说明 |
@@ -117,6 +123,34 @@ zwrt-kmods-*.tar.gz
 └── <内核版本>/
     └── kmod-*.apk
 ```
+
+### ci-artifact 分支
+
+每次构建会把固件、全量 kmod 与全量 Target 软件包推送到一个新分支，
+分支名为 `ci-artifact/<北京时间>`，时间格式 `YYYYMMDD-HHmmss`（如 `ci-artifact/20261207-012000`）。
+
+分支目录**完全对齐 immortalwrt 官方软件仓库**的 `targets/` 布局，可直接作为 feeds 源：
+
+```
+targets/zte/zx279133/
+├── immortalwrt-zte-zx279133-<机型>-squashfs-sysupgrade.bin
+├── immortalwrt-zte-zx279133-<机型>-initramfs.itb
+├── profiles.json
+├── packages/                                     Target 软件包
+│   ├── *.apk
+│   └── packages.adb
+└── kmods/<内核版本>-<发布号>-<vermagic>/          内核模块
+    ├── kmod-*.apk
+    └── packages.adb
+```
+
+`kmods/` 子目录名由内核版本、发布号与 vermagic 三段拼成（如 `7.3.7-1-a1b2c3d4e5f6a7b8`），
+与官方一致 —— kmod 只能安装到 vermagic 完全相同的内核上，三段缺一不可。
+
+分支根目录另有 `sha256sums.txt` 与 `BUILD-INFO.md`（记录 ZWRT 引用、内核版本、各目录文件数）。
+
+分支使用独立的 git 历史，不污染 `main`；同一分支名重复推送时强制覆盖。
+为控制仓库体积，**只保留最近 4 个** `ci-artifact` 分支，更早的会在每次构建后自动删除。
 
 ## 发布命名
 
