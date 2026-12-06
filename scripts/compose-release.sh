@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# 整理待发布的产物：展平目录、生成校验和、撰写发布说明，并输出发布标签与发布名称。
+#
+# 用法: compose-release.sh <产物根目录> <发布标签> <发布名称>
+#
+# GitHub Release 的附件是扁平的，因此把子目录中的文件全部移动到根目录。
+# 固件（.bin/.itb）与压缩包（.tar.gz）文件名互不冲突。
+set -euo pipefail
+
+mkdir -p "${1:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
+ASSETS="$(cd "$1" && pwd)"
+TAG="${2:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
+NAME="${3:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
+
+echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+find "$ASSETS" -mindepth 2 -type f -exec mv -n {} "$ASSETS/" \;
+find "$ASSETS" -mindepth 1 -type d -empty -delete
+
+n=$(find "$ASSETS" -maxdepth 1 -type f ! -name README.md ! -name sha256sums.txt | wc -l)
+if [ "$n" -eq 0 ]; then
+  echo "::error::没有任何可发布的产物"
+  exit 1
+fi
+
+# 只对需要校验的产物计算 sha256，元数据与说明文件不计入
+( cd "$ASSETS" && find . -maxdepth 1 -type f \
+    \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' \) -print0 \
+    | sort -z | xargs -0 -r sha256sum > sha256sums.txt )
+cat "$ASSETS/sha256sums.txt"
+
+{
+  echo "由 \`${ZWRT_REPOSITORY}\` @ \`${ZWRT_REF}\` 构建。"
+  echo ""
+  echo "* \`*-squashfs-sysupgrade.bin\` / \`*-initramfs.itb\` —— 固件镜像，每台设备一套"
+  echo "* \`zwrt-packages-*.tar.gz\` —— 全量 aarch64_cortex-a53 用户态软件包仓库"
+  echo "* \`zwrt-kmods-*.tar.gz\` —— 与本次内核编译匹配的全量内核模块仓库"
+  echo ""
+  echo "默认 LuCI 主题为 Aurora，luci-theme-bootstrap 与 luci-theme-design 保持安装可切换。"
+  echo ""
+  echo "\`\`\`"
+  ls -l "$ASSETS" | tail -n +2
+  echo "\`\`\`"
+} > "$ASSETS/README.md"

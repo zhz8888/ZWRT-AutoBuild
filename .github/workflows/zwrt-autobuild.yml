@@ -1,0 +1,252 @@
+name: ZWRT 自动构建
+
+# ---------------------------------------------------------------------------
+# 构建 https://github.com/fxfall/ZWRT.git
+#   * ZTE zx279133 / zx279132（Cortex-A53）家族的全部机型固件镜像
+#   * aarch64_cortex-a53 架构的全量用户态软件包仓库
+#   * 与本次内核编译匹配的全量内核模块（kmod）仓库
+# 并把镜像与两个软件包压缩包一起发布到 GitHub Release。
+#
+# 镜像与软件包在同一次编译中产出，这是必须的：kmod 包把
+#   kernel (=<内核版本>~<vermagic>-r<发布号>)
+# 写进了硬依赖，而 vermagic 是内核 .config 的 md5（见 include/kernel-defaults.mk）。
+# 若拆成两次构建且一边开了 CONFIG_ALL_KMODS、另一边没开，两者 vermagic 不同，
+# 软件包会被 opkg/apk 直接拒装。因此这里只跑一次 make world，同时产出全部产物。
+#
+# 每台设备的镜像会在其自身 DEVICE_PACKAGES 之上追加以下软件包：
+#   luci-app-zte-iptv、luci-app-prism、luci-app-fwupdate、
+#   luci-theme-aurora（并设为默认 LuCI 主题）、luci-app-aurora-config
+# luci-theme-bootstrap 与 luci-theme-design 保持安装可切换。
+#
+# 较长的构建逻辑都放在项目根目录 scripts/ 下的独立脚本中，本文件只负责编排。
+# 发布标签与名称均使用北京时间：CI_<YYYMMDD_HHmmss> / CI <YYYMMDD_HHmmss>。
+# ---------------------------------------------------------------------------
+
+on:
+  schedule:
+    # 严格每 7 天一次。UTC 周一 18:00，即北京时间周二 02:00。
+    # 注意不能用 0 18 */7 * * 这类按「每月第几天」的写法，那会随月份重置，
+    # 跨月时可能只隔 1 天或 3 天，并不是真正的 7 天周期。
+    - cron: '0 18 * * 1'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: '要构建的 ZWRT 引用（分支 / 标签 / 提交）'
+        required: false
+        default: 'master'
+      devices:
+        description: '指定机型 slug（空格分隔，留空表示构建全部机型）'
+        required: false
+        default: ''
+      build_packages:
+        description: '是否同时编出全量软件包与内核模块仓库（关闭可显著缩短时间）'
+        type: boolean
+        default: true
+      release_tag:
+        description: '发布标签（留空则自动使用 CI_<北京时间>）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zwrt-autobuild
+  cancel-in-progress: false
+
+env:
+  ZWRT_REPOSITORY: fxfall/ZWRT
+  ZWRT_REF: ${{ github.event.inputs.ref || 'master' }}
+  DEVICES_INPUT: ${{ github.event.inputs.devices }}
+  EXTRA_PACKAGES: luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config
+  AURORA_THEME_REPO: https://github.com/eamonxg/luci-theme-aurora.git
+  AURORA_CONFIG_REPO: https://github.com/eamonxg/luci-app-aurora-config.git
+
+jobs:
+  # -------------------------------------------------------------------------
+  # 单次构建：同一份 .config 编出全部机型镜像 + 全量软件包仓库，
+  # 保证镜像里的 kernel 与 kmod 包的 vermagic 完全一致。
+  # -------------------------------------------------------------------------
+  build:
+    name: 构建镜像与软件包
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: 检出 ZWRT 源码
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.ZWRT_REPOSITORY }}
+          ref: ${{ env.ZWRT_REF }}
+          path: zwrt
+          fetch-depth: 1
+
+      - name: 释放运行器磁盘空间
+        run: bash scripts/free-disk.sh
+
+      - name: 安装宿主编译依赖
+        run: bash scripts/install-deps.sh
+
+      - name: 缓存 ccache 编译缓存
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: .ccache
+          key: ccache-zwrt-${{ github.run_id }}
+          restore-keys: |
+            ccache-zwrt-
+            ccache-
+
+      - name: 缓存下载的源码包
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: zwrt/dl
+          key: dl-zwrt-${{ github.run_id }}
+          restore-keys: |
+            dl-zwrt-
+            dl-
+
+      - name: 准备源码树（feeds 与 Aurora 主题）
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+        run: bash scripts/prepare-tree.sh zwrt
+
+      - name: 设置 Aurora 为默认 LuCI 主题
+        run: bash scripts/aurora-default-theme.sh zwrt
+
+      - name: 生成 .config
+        env:
+          BUILD_ALL_PACKAGES: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.build_packages != 'false' }}
+        run: |
+          if [ "$BUILD_ALL_PACKAGES" = "true" ]; then
+            BUILD_ALL_PACKAGES=1
+          else
+            BUILD_ALL_PACKAGES=0
+          fi
+          export BUILD_ALL_PACKAGES
+          python3 scripts/gen-config.py zwrt
+
+      - name: 校验配置并执行 defconfig
+        run: bash scripts/validate-config.sh zwrt
+
+      - name: 预下载源码包
+        run: bash scripts/download-sources.sh zwrt
+
+      - name: 编译（make world）
+        id: build
+        run: bash scripts/build.sh zwrt build.log
+
+      - name: 收集固件镜像
+        run: bash scripts/collect-images.sh zwrt out/images
+
+      - name: 打包软件包与内核模块仓库
+        run: bash scripts/pack-packages.sh zwrt dist
+
+      - name: 上传镜像产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: images
+          path: out/images
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: 上传软件包产物
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 7
+
+      - name: 上传编译日志
+        if: always()
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: log-build
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: 写入任务摘要
+        if: always()
+        run: |
+          {
+            echo "### ZWRT 构建结果"
+            echo ""
+            echo "- ZWRT 引用：`${ZWRT_REF}`"
+            echo "- 机型：`${ZWRT_DEVICES:-?}`"
+            echo "- 内核版本：`${ZWRT_KVER:-?}`"
+            echo "- make world 退出码：`${{ steps.build.outputs.rc }}`"
+            echo ""
+            echo "镜像："
+            echo '```'
+            ls -lh "out/images" 2>/dev/null || echo "无产物"
+            echo '```'
+            echo "软件包："
+            echo '```'
+            ls -lh "dist" 2>/dev/null || echo "无产物"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # -------------------------------------------------------------------------
+  # 把镜像与两个软件包压缩包发布为 GitHub Release。
+  # -------------------------------------------------------------------------
+  release:
+    name: 发布 Release
+    needs: [build]
+    if: >-
+      always() &&
+      needs.build.result == 'success' &&
+      !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: 下载镜像产物
+        uses: actions/download-artifact@v8
+        with:
+          name: images
+          path: assets/images
+
+      - name: 下载软件包产物
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: packages
+          path: assets/packages
+
+      # 标签与名称都按北京时间生成：CI_<YYYMMDD_HHmmss> / CI <YYYMMDD_HHmmss>。
+      # 手动指定 release_tag 时沿用该标签，名称仍按同一时刻的北京时间生成。
+      - name: 计算北京时间标签与发布名称
+        id: stamp
+        run: |
+          BJ_TIME="$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)"
+          TAG="${{ github.event.inputs.release_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="CI_${BJ_TIME}"
+          fi
+          NAME="CI ${BJ_TIME}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "北京时间：$BJ_TIME"
+          echo "标签：$TAG"
+          echo "名称：$NAME"
+
+      - name: 整理发布产物并生成校验和
+        id: compose
+        run: |
+          bash scripts/compose-release.sh assets \
+            "${{ steps.stamp.outputs.tag }}" \
+            "${{ steps.stamp.outputs.name }}"
+
+      - name: 创建或替换 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash scripts/publish-release.sh assets \
+            "${{ steps.stamp.outputs.tag }}" \
+            "${{ steps.stamp.outputs.name }}" \
+            "${GITHUB_REPOSITORY}"
