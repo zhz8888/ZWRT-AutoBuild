@@ -58,9 +58,11 @@ env:
   ZWRT_REPOSITORY: fxfall/ZWRT
   ZWRT_REF: ${{ github.event.inputs.ref || 'master' }}
   DEVICES_INPUT: ${{ github.event.inputs.devices }}
-  EXTRA_PACKAGES: luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config
+  EXTRA_PACKAGES: luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky
   AURORA_THEME_REPO: https://github.com/eamonxg/luci-theme-aurora.git
   AURORA_CONFIG_REPO: https://github.com/eamonxg/luci-app-aurora-config.git
+  # 多包仓库：同时提供 luci-app-lucky 与它依赖的 lucky 二进制包
+  LUCKY_REPO: https://github.com/gdy666/luci-app-lucky.git
 
 jobs:
   # -------------------------------------------------------------------------
