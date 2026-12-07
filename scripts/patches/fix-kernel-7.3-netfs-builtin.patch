@@ -1,0 +1,13 @@
+diff --git a/package/kernel/linux/modules/fs.mk b/package/kernel/linux/modules/fs.mk
+index 023798c..c28a2a1 100644
+--- a/package/kernel/linux/modules/fs.mk
++++ b/package/kernel/linux/modules/fs.mk
+@@ -420,7 +420,7 @@ define KernelPackage/fs-netfs
+   SUBMENU:=$(FS_MENU)
+   TITLE:=Network Filesystems support
+   KCONFIG:= \
+-	CONFIG_NETFS_SUPPORT \
++	CONFIG_NETFS_SUPPORT=y \
+ 	CONFIG_FSCACHE=y \
+ 	CONFIG_FSCACHE_STATS=y
+   FILES:=$(if $(K618),,$(LINUX_DIR)/fs/netfs/netfs.ko)
