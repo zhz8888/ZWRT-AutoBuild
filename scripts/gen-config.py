@@ -101,6 +101,19 @@ def main() -> int:
             "CONFIG_ALL_NONSHARED=y",
         ]
 
+    # 兜底：确保 CRC 模块被编成模块。
+    #
+    # target/linux/generic/config-7.3 里 CONFIG_CRC_ITU_T 被显式设为 not set。
+    # 正常情况下 package-metadata.pl 会因 kmod-lib-crc-itu-t 被 CONFIG_ALL_KMODS
+    # 选中而把 .config.override 里对应项提升为 m，这里再加一道显式声明，
+    # 避免依赖该机制的隐式行为。
+    #
+    # 注意：内核 7.3 把 CRC 代码移到了 lib/crc/ 子目录，仅修配置不足以解决问题，
+    # 还需 scripts/patches/fix-kernel-7.3-crc-paths.patch 修正 FILES 路径。
+    lines += [
+        "CONFIG_CRC_ITU_T=m",
+    ]
+
     # 原版主题保持安装，Aurora 通过 uci-defaults 成为默认主题
     lines += [
         "CONFIG_PACKAGE_luci-theme-bootstrap=y",
