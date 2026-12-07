@@ -135,6 +135,13 @@ jobs:
       - name: 设置 Aurora 为默认 LuCI 主题
         run: bash repo/scripts/aurora-default-theme.sh zwrt
 
+      # 内核 7.3 把 lib/ 下的通用代码移进了子目录，ZWRT 上游的 kmod 定义
+      # 有 4 处仍指向旧路径。不修就会在打包阶段报「module ... is missing」，
+      # 让整个 package/kernel/linux 失败，所有机型镜像都产不出来。
+      # 补丁脚本幂等：已应用则跳过，上游改动导致冲突则明确报错。
+      - name: 应用上游修正补丁
+        run: bash repo/scripts/apply-patches.sh zwrt
+
       - name: 生成 .config
         env:
           # 手动触发时取输入值；定时触发没有输入，按默认关闭全量用户态包。
