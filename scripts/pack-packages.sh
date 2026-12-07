@@ -129,14 +129,22 @@ mkindex() {
 mkindex "$STAGE/packages/$ARCH/target"
 mkindex "$STAGE/kmods/$kver"
 
-npkg=$(find "$STAGE/packages" -type f | wc -l)
-nkmod=$(find "$STAGE/kmods" -type f | wc -l)
+npkg=$(find "$STAGE/packages" -type f -name '*.apk' | wc -l)
+nkmod=$(find "$STAGE/kmods" -type f -name '*.apk' | wc -l)
 echo "软件包: $npkg 个，内核模块: $nkmod 个"
 
 if [ "$npkg" -eq 0 ] && [ "$nkmod" -eq 0 ]; then
   echo "::error::没有产出任何软件包（make world 退出码见编译步骤）"
   exit 1
 fi
+
+# 内核包是整套产物的地基：没有它，kmod 全部无法安装，镜像也无法生成。
+# 单独校验，避免「只有零星几个包」时被当成成功。
+if ! ls "$STAGE/packages/$ARCH/target"/kernel-*.apk >/dev/null 2>&1; then
+  echo "::error::缺少内核包 kernel-*.apk，内核构建失败，软件包仓库不可用"
+  exit 1
+fi
+echo "内核包: $(ls "$STAGE/packages/$ARCH/target"/kernel-*.apk | wc -l) 个"
 
 # 压缩包形态（供 Release 使用）
 tar -C "$STAGE/packages" -cf - . | gzip -9n > "$DIST/zwrt-packages-$ARCH-$stamp.tar.gz"

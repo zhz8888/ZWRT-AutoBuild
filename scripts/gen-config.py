@@ -8,10 +8,20 @@ kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置的 md5
 若分开构建且一边开了 CONFIG_ALL_KMODS、另一边没开，两者 vermagic 不同，
 软件包将无法安装到镜像上。因此这里只生成一份统一配置。
 
+编译范围按用途分两层，不追求「全量」：
+  - 内核模块：开 CONFIG_ALL_KMODS，全量编出。
+    原因是 kmod 与内核版本/vermagic 强绑定，用户装包时最常缺的就是
+    某个 kmod，而它们体积小、编译快、失败率低，全量编是合理的。
+  - 用户态软件包：只编镜像实际用到的（DEVICE_PACKAGES + EXTRA_PACKAGES
+    及其依赖），不开 CONFIG_ALL。
+    CONFIG_ALL 会把 feeds 里上千个包全部拉进来，其中 rust、net-tools、
+    softethervpn、atm-* 等与 ZTE 光猫无关，还会因工具链版本、缺依赖
+    等原因大批失败，既拖长构建又让日志淹没在噪声里。
+
 环境变量:
   EXTRA_PACKAGES      每台设备额外追加的软件包（空格分隔）
   DEVICES_INPUT       手动指定的机型子集（空格分隔，留空表示全部）
-  BUILD_ALL_PACKAGES  1 表示同时编出全量软件包仓库（CONFIG_ALL）
+  BUILD_ALL_PACKAGES  1 表示额外编出全量用户态软件包仓库（CONFIG_ALL）
   GITHUB_ENV          GitHub Actions 环境文件，用于输出 ZWRT_DEVICES
 """
 
@@ -44,7 +54,9 @@ def main() -> int:
     root = pathlib.Path(sys.argv[1]).resolve()
     extras = os.environ.get("EXTRA_PACKAGES", "").split()
     wanted = os.environ.get("DEVICES_INPUT", "").split()
-    all_packages = os.environ.get("BUILD_ALL_PACKAGES", "1") != "0"
+    # 默认不编全量用户态包：与工作流的 build_packages 默认值保持一致。
+    # 只有明确传入 1 / true 才开启，其余（0 / false / 空）一律关闭。
+    all_packages = os.environ.get("BUILD_ALL_PACKAGES", "").strip().lower() in ("1", "true")
 
     found = discover_devices(root)
     if not found:
@@ -76,12 +88,16 @@ def main() -> int:
         "CONFIG_CCACHE=y",
     ]
 
+    # 内核模块始终全量编出：kmod 与 vermagic 强绑定，体积小、失败率低，
+    # 用户装包时最常缺的就是某个 kmod。这一项不影响用户态包的选取范围。
+    lines.append("CONFIG_ALL_KMODS=y")
+
     if all_packages:
-        # 全量软件包：所有用户态包与内核模块都编成 m（进仓库，不装进镜像）。
-        # 关键点：镜像与软件包共用这一份配置，vermagic 才一致。
+        # 额外编出全量用户态软件包仓库。会拉入 feeds 里上千个包，
+        # 其中不少与 ZTE 光猫无关且容易失败，仅在明确需要时开启。
+        # 镜像与软件包共用这一份配置，vermagic 才一致。
         lines += [
             "CONFIG_ALL=y",
-            "CONFIG_ALL_KMODS=y",
             "CONFIG_ALL_NONSHARED=y",
         ]
 
@@ -102,7 +118,8 @@ def main() -> int:
             fh.write("ZWRT_DEVICES_ALL=%s\n" % " ".join(found))
 
     print(f"已选择 {len(devices)} / {len(found)} 个机型: {' '.join(devices)}")
-    print(f"全量软件包: {'是' if all_packages else '否'}")
+    print("内核模块: 全量（CONFIG_ALL_KMODS=y）")
+    print(f"用户态软件包: {'全量（CONFIG_ALL=y）' if all_packages else '仅镜像所需及其依赖'}")
     return 0
 
 

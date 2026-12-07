@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一次编译产出全部机型镜像与全量软件包仓库（make world）。
+# 一次编译产出全部机型镜像与软件包仓库（make world）。
 #
 # 用法: build.sh <ZWRT 源码目录> <日志文件>
 #
@@ -7,7 +7,15 @@
 # 而 vermagic 是内核配置的 md5。分开构建会得到不同的 vermagic，
 # 导致软件包无法安装到镜像上。
 #
-# 退出码写入 GITHUB_OUTPUT 的 rc，便于后续步骤判断是否完整成功。
+# 退出码语义（写入 GITHUB_OUTPUT 的 rc）：
+#   0  make world 完全成功
+#   1  关键产物缺失（无固件镜像或内核包），构建视为失败
+#   2  部分软件包失败，但镜像与内核已产出，产物仍可用
+#
+# 区分后两者是有意的：feeds 里有相当一批包（rust、net-tools、
+# softethervpn 等）在较新的工具链上本就编不过，它们与 ZTE 光猫无关，
+# 不该因此判定整次构建失败；但内核或镜像缺失意味着产物不可用，
+# 必须让工作流红掉，而不是靠 ::warning:: 静默过去。
 set -uo pipefail
 
 ROOT="$(cd "${1:?用法: build.sh <ZWRT 源码目录> <日志文件>}" && pwd)"
@@ -19,9 +27,31 @@ make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" world 2>&1 | tee -a "$LOG"
 rc=${PIPESTATUS[0]}
 set -e
 
-echo "rc=$rc" >> "$GITHUB_OUTPUT"
 echo "make world 结束，退出码 $rc"
 
-if [ "$rc" -ne 0 ]; then
-  echo "::warning::make world 退出码为 $rc，已编译成功的产物仍会发布"
+# 判定产物是否可用：内核包与固件镜像是硬指标
+BIN="$ROOT/bin/targets/zte/zx279133"
+has_kernel=0
+has_image=0
+[ -d "$BIN/packages" ] && ls "$BIN/packages"/kernel-*.apk >/dev/null 2>&1 && has_kernel=1
+if [ -d "$BIN" ] && ls "$BIN"/*.bin "$BIN"/*.itb >/dev/null 2>&1; then
+  has_image=1
 fi
+
+echo "内核包: $([ "$has_kernel" -eq 1 ] && echo 有 || echo 无)"
+echo "固件镜像: $([ "$has_image" -eq 1 ] && echo 有 || echo 无)"
+
+if [ "$has_kernel" -eq 0 ] || [ "$has_image" -eq 0 ]; then
+  echo "::error::关键产物缺失（内核包=$has_kernel 镜像=$has_image），make world 退出码 $rc"
+  echo "rc=1" >> "$GITHUB_OUTPUT"
+  exit 1
+fi
+
+if [ "$rc" -ne 0 ]; then
+  echo "::warning::make world 退出码为 $rc，部分软件包编译失败；镜像与内核已产出，产物仍可用"
+  echo "rc=2" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
+echo "rc=0" >> "$GITHUB_OUTPUT"
+echo "make world 完全成功"
