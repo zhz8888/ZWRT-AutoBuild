@@ -25,8 +25,13 @@ count=$(find "$OUT" -type f | wc -l)
 echo "共收集到 $count 个文件"
 ls -lh "$OUT" || true
 
-if [ "$count" -eq 0 ]; then
-  echo "::error::没有产出任何固件镜像（make world 退出码见上一步输出）"
+# 只统计真正的固件镜像。元数据（*.buildinfo / profiles.json）在镜像缺失时
+# 依然可能存在，若把它们算进去，空产物会被误判为成功。
+images=$(find "$OUT" -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | wc -l)
+echo "其中固件镜像: $images 个"
+
+if [ "$images" -eq 0 ]; then
+  echo "::error::没有产出任何固件镜像（内核或镜像构建失败，详见 make world 日志）"
   exit 1
 fi
 
