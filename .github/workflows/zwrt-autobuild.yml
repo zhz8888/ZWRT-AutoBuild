@@ -86,15 +86,6 @@ jobs:
           path: repo
           fetch-depth: 1
 
-      # 合并根分区与临时盘，得到 60 GiB 以上的连续空间。
-      # 挂到 /build 而不是工作目录：工作目录里有 actions/cache 等 action
-      # 依赖的相对路径，整体覆盖会让它们失效。
-      - name: 准备磁盘空间
-        run: bash repo/scripts/free-disk.sh /build
-
-      - name: 确认合并卷
-        run: df -hT / /build
-
       # 先把引用固化成提交哈希再检出：编译耗时数小时，若直接用分支名，
       # 期间上游推送新提交会让产物与记录的哈希对不上。
       - name: 解析 ZWRT 提交哈希
@@ -107,18 +98,11 @@ jobs:
           repository: ${{ env.ZWRT_REPOSITORY }}
           # 用上一步解析出的哈希，而不是可能变动的分支名
           ref: ${{ steps.resolve.outputs.sha }}
-          # 先落到临时目录：zwrt 已是指向合并卷的符号链接，
-          # actions/checkout 不会写入符号链接指向的位置
-          path: zwrt-checkout
+          path: zwrt
           fetch-depth: 1
 
-      # 把源码移进合并卷，再让 zwrt 指向它，后续步骤仍用 zwrt/ 相对路径
-      - name: 迁移源码到合并卷
-        run: |
-          rm -rf "${GITHUB_WORKSPACE}/zwrt"
-          mv "${GITHUB_WORKSPACE}/zwrt-checkout" /build/zwrt
-          ln -sfn /build/zwrt "${GITHUB_WORKSPACE}/zwrt"
-          df -hT "${GITHUB_WORKSPACE}/zwrt/"
+      - name: 释放运行器磁盘空间
+        run: bash repo/scripts/free-disk.sh
 
       - name: 安装宿主编译依赖
         run: bash repo/scripts/install-deps.sh
