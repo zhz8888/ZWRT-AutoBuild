@@ -15,7 +15,15 @@
 set -uo pipefail
 
 ROOT="$(cd "${1:?用法: diagnose-kernel.sh <ZWRT 源码目录> <日志文件>}" && pwd)"
-LOG="${2:?用法: diagnose-kernel.sh <ZWRT 源码目录> <日志文件>}"
+
+# 与 build.sh 保持同一规则：日志路径固化为绝对路径。
+# 下面会 cd 进源码目录，相对路径会指到错误位置，
+# 导致读不到 build.sh 写下的日志、追加的内容也传不上去。
+case "${2:?用法: diagnose-kernel.sh <ZWRT 源码目录> <日志文件>}" in
+  /*) LOG="$2" ;;
+  *)  LOG="$(pwd)/$2" ;;
+esac
+
 cd "$ROOT"
 
 # 单个目标最多跑这么久，避免诊断把整个 job 拖到超时
