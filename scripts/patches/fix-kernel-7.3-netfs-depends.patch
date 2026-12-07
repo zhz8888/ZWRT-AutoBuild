@@ -1,0 +1,64 @@
+diff --git a/package/kernel/linux/modules/fs.mk b/package/kernel/linux/modules/fs.mk
+index 023798c..a386a07 100644
+--- a/package/kernel/linux/modules/fs.mk
++++ b/package/kernel/linux/modules/fs.mk
+@@ -14,7 +14,7 @@ K618:=$(call kernel_patchver_ge,6.18)
+ define KernelPackage/fs-9p
+   SUBMENU:=$(FS_MENU)
+   TITLE:=Plan 9 Resource Sharing Support
+-  DEPENDS:=+kmod-9pnet +kmod-fs-netfs
++  DEPENDS:=+kmod-9pnet $(if $(K618),,+kmod-fs-netfs)
+   KCONFIG:=\
+ 	CONFIG_9P_FS \
+ 	CONFIG_9P_FS_POSIX_ACL=n \
+@@ -35,7 +35,7 @@ define KernelPackage/fs-afs
+   SUBMENU:=$(FS_MENU)
+   TITLE:=Andrew FileSystem client
+   DEFAULT:=n
+-  DEPENDS:=+kmod-rxrpc +kmod-dnsresolver +kmod-fs-netfs
++  DEPENDS:=+kmod-rxrpc +kmod-dnsresolver $(if $(K618),,+kmod-fs-netfs)
+   KCONFIG:=\
+ 	CONFIG_AFS_FS=m \
+ 	CONFIG_AFS_DEBUG=n \
+@@ -90,7 +90,7 @@ $(eval $(call KernelPackage,fs-btrfs))
+ define KernelPackage/fs-cachefiles
+   SUBMENU:=$(FS_MENU)
+   TITLE:=Filesystem caching on files
+-  DEPENDS:=kmod-fs-netfs
++  DEPENDS:=$(if $(K618),,kmod-fs-netfs)
+   KCONFIG:=\
+ 	CONFIG_CACHEFILES \
+ 	CONFIG_CACHEFILES_DEBUG=n \
+@@ -107,7 +107,7 @@ define KernelPackage/fs-smbfs-common
+   SUBMENU:=$(FS_MENU)
+   TITLE:=SMBFS common dependencies support
+   HIDDEN:=1
+-  DEPENDS:=+kmod-fs-netfs +kmod-nls-ucs2-utils +LINUX_6_18:kmod-crypto-arc4 +LINUX_7_3:kmod-crypto-arc4
++  DEPENDS:=$(if $(K618),,+kmod-fs-netfs) +kmod-nls-ucs2-utils +LINUX_6_18:kmod-crypto-arc4 +LINUX_7_3:kmod-crypto-arc4
+   KCONFIG:=\
+ 	CONFIG_SMBFS
+   FILES:= \
+diff --git a/package/kernel/linux/modules/netsupport.mk b/package/kernel/linux/modules/netsupport.mk
+index 765edb0..d6a2266 100644
+--- a/package/kernel/linux/modules/netsupport.mk
++++ b/package/kernel/linux/modules/netsupport.mk
+@@ -5,6 +5,10 @@
+ # See /LICENSE for more information.
+ #
+ 
++# Kernel 6.18: netfs is built into the kernel (no netfs.ko), so kmod-fs-netfs
++# provides no files. Depend on it only for older kernels.
++K618:=$(call kernel_patchver_ge,6.18)
++
+ NETWORK_SUPPORT_MENU:=Network Support
+ 
+ define KernelPackage/atm
+@@ -1363,7 +1367,7 @@ $(eval $(call KernelPackage,mpls))
+ define KernelPackage/9pnet
+   SUBMENU:=$(NETWORK_SUPPORT_MENU)
+   TITLE:=Plan 9 Resource Sharing Support (9P2000)
+-  DEPENDS:=+kmod-fs-netfs
++  DEPENDS:=$(if $(K618),,+kmod-fs-netfs)
+   KCONFIG:= \
+ 	CONFIG_NET_9P \
+ 	CONFIG_NET_9P_DEBUG=n \
