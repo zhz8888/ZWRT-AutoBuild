@@ -19,7 +19,17 @@
 set -uo pipefail
 
 ROOT="$(cd "${1:?用法: build.sh <ZWRT 源码目录> <日志文件>}" && pwd)"
-LOG="${2:?用法: build.sh <ZWRT 源码目录> <日志文件>}"
+
+# 日志路径必须固化成绝对路径。下面会 cd 进源码目录，若用相对路径，
+# 日志会落到 zwrt/ 里，而工作流的上传步骤按工作目录找 build.log，
+# 结果就是「No files were found with the provided path: build.log」。
+case "${2:?用法: build.sh <ZWRT 源码目录> <日志文件>}" in
+  /*) LOG="$2" ;;
+  *)  LOG="$(pwd)/$2" ;;
+esac
+mkdir -p "$(dirname "$LOG")"
+: > "$LOG"
+
 cd "$ROOT"
 
 set +e

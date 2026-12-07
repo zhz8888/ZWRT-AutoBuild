@@ -154,6 +154,15 @@ jobs:
         id: build
         run: bash repo/scripts/build.sh zwrt build.log
 
+      # 编译失败时用 -j1 V=s 重跑内核目标，把并行日志里看不到的真实错误挖出来。
+      # 只在编译步骤失败后运行；脚本内部还会再确认失败是否与内核有关，
+      # 无关则直接跳过，避免白花半小时重编内核。
+      # 该步骤不改变构建结论，诊断本身失败也不影响后续流程。
+      - name: 诊断内核编译失败
+        if: failure() && steps.build.outcome == 'failure'
+        continue-on-error: true
+        run: bash repo/scripts/diagnose-kernel.sh zwrt build.log
+
       - name: 收集固件镜像
         run: bash repo/scripts/collect-images.sh zwrt out/images
 
