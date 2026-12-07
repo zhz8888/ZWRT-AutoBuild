@@ -63,6 +63,10 @@ env:
   AURORA_CONFIG_REPO: https://github.com/eamonxg/luci-app-aurora-config.git
   # 多包仓库：同时提供 luci-app-lucky 与它依赖的 lucky 二进制包
   LUCKY_REPO: https://github.com/gdy666/luci-app-lucky.git
+  # ccache 目录与容量上限：必须放在 job 级，否则只有设了 env 的那一步能看到，
+  # 编译步骤拿不到就退化为不使用缓存。
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 3G
 
 jobs:
   # -------------------------------------------------------------------------
