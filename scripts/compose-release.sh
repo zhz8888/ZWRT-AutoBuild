@@ -7,13 +7,16 @@
 # 固件（.bin/.itb）与压缩包（.tar.gz）文件名互不冲突。
 set -euo pipefail
 
+# CI 之外（本地复现）没有 GITHUB_OUTPUT，直接引用会让 set -u 报错中断。
+OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
+
 mkdir -p "${1:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
 ASSETS="$(cd "$1" && pwd)"
 TAG="${2:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
 NAME="${3:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
 
-echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-echo "name=$NAME" >> "$GITHUB_OUTPUT"
+echo "tag=$TAG" >> "$OUTPUT"
+echo "name=$NAME" >> "$OUTPUT"
 
 # 只展平需要发布的文件；packages/ 下的 kmods/ 与 target/ 是给 ci-artifact 分支用的
 # 原始包，不进 Release，直接丢弃以免污染附件列表。

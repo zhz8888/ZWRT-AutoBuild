@@ -16,6 +16,9 @@
 # 因为 kmod 只能安装到 vermagic 完全一致的内核上。
 set -euo pipefail
 
+# CI 之外（本地复现）没有 GITHUB_OUTPUT，直接引用会让 set -u 报错中断。
+OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
+
 SRC="$(cd "${1:?用法: publish-branch.sh <产物根目录> <分支名> <仓库全名>}" && pwd)"
 BRANCH="${2:?用法: publish-branch.sh <产物根目录> <分支名> <仓库全名>}"
 REPO="${3:?用法: publish-branch.sh <产物根目录> <分支名> <仓库全名>}"
@@ -95,4 +98,4 @@ git commit -q -m "ci: $BRANCH"
 git push --force "https://x-access-token:${GH_TOKEN}@github.com/$REPO.git" "$BRANCH"
 
 echo "已推送分支 $BRANCH 到 $REPO"
-echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+echo "branch=$BRANCH" >> "$OUTPUT"

@@ -18,6 +18,11 @@
 # 必须让工作流红掉，而不是靠 ::warning:: 静默过去。
 set -uo pipefail
 
+# 在 GitHub Actions 之外（本地复现）运行时 GITHUB_OUTPUT 并不存在，
+# 直接引用会让 set -u 报 unbound variable，把已经成功的构建判成失败。
+# 落到 /dev/null 即可：本地没有下游步骤需要读这个输出。
+OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
+
 ROOT="$(cd "${1:?用法: build.sh <ZWRT 源码目录> <日志文件>}" && pwd)"
 
 # 日志路径必须固化成绝对路径。下面会 cd 进源码目录，若用相对路径，
@@ -53,15 +58,15 @@ echo "固件镜像: $([ "$has_image" -eq 1 ] && echo 有 || echo 无)"
 
 if [ "$has_kernel" -eq 0 ] || [ "$has_image" -eq 0 ]; then
   echo "::error::关键产物缺失（内核包=$has_kernel 镜像=$has_image），make world 退出码 $rc"
-  echo "rc=1" >> "$GITHUB_OUTPUT"
+  echo "rc=1" >> "$OUTPUT"
   exit 1
 fi
 
 if [ "$rc" -ne 0 ]; then
   echo "::warning::make world 退出码为 $rc，部分软件包编译失败；镜像与内核已产出，产物仍可用"
-  echo "rc=2" >> "$GITHUB_OUTPUT"
+  echo "rc=2" >> "$OUTPUT"
   exit 0
 fi
 
-echo "rc=0" >> "$GITHUB_OUTPUT"
+echo "rc=0" >> "$OUTPUT"
 echo "make world 完全成功"
