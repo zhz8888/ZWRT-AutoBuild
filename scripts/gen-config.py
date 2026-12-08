@@ -49,8 +49,17 @@ def discover_devices(root: pathlib.Path) -> list[str]:
 
 
 def main() -> int:
+    # --prune 是给 validate-config.sh 在 defconfig 之后调用的后处理入口：
+    # 生成配置时还不存在孤立子选项，它们要到 defconfig 展开上游 default y
+    # 时才出现，所以不能塞进主流程。
+    if len(sys.argv) == 3 and sys.argv[1] == "--prune":
+        root = pathlib.Path(sys.argv[2]).resolve()
+        prune_orphan_suboptions(root / ".config")
+        return 0
+
     if len(sys.argv) != 2:
-        print("用法: gen-config.py <ZWRT 源码目录>", file=sys.stderr)
+        print("用法: gen-config.py <ZWRT 源码目录>\n"
+              "      gen-config.py --prune <ZWRT 源码目录>", file=sys.stderr)
         return 2
 
     root = pathlib.Path(sys.argv[1]).resolve()
@@ -168,6 +177,57 @@ def main() -> int:
                            else "仅镜像所需及其依赖"))
     print(f"用户态软件包: {'全量（CONFIG_ALL=y）' if all_packages else '仅镜像所需及其依赖'}")
     return 0
+
+
+def prune_orphan_suboptions(cfg_path: pathlib.Path) -> int:
+    """关闭「本体未选、子选项却为 y」的孤立配置项。
+
+    feeds 里若干包把子选项写成 default y（passwall 的 Xray 在 aarch64 上默认
+    开启，rclone 的 webui 也是 default y）。本体包没被选中时这些子选项仍会
+    在 defconfig 后出现在 .config 里，虽然不产出任何包，但会让配置审查时
+    误以为装了对应功能。
+
+    只处理 _INCLUDE_ 这类明确的子选项后缀：这类名字的归属本体就是前缀，
+    判定可靠。像 knot-resolver_dnstap 这种是上游源码的编译开关（default y
+    且不依赖本体包），关掉会改变源码编译行为，不能当孤立项处理。
+
+    必须在 make defconfig 之后调用 —— 孤立项正是 defconfig 展开时才出现的。
+    """
+    if not cfg_path.exists():
+        return 0
+
+    cfg: dict[str, str] = {}
+    text = cfg_path.read_text(encoding="utf-8", errors="ignore")
+    for line in text.splitlines():
+        s = line.strip()
+        m = re.match(r"^CONFIG_PACKAGE_([A-Za-z0-9_.+-]+)=([ym])$", s)
+        if m:
+            cfg[m.group(1)] = m.group(2)
+            continue
+        m = re.match(r"^# CONFIG_PACKAGE_([A-Za-z0-9_.+-]+) is not set$", s)
+        if m:
+            cfg[m.group(1)] = "n"
+
+    orphans = {
+        name for name, val in cfg.items()
+        if val == "y" and "_INCLUDE_" in name
+        and cfg.get(name.split("_INCLUDE_")[0]) == "n"
+    }
+    if not orphans:
+        return 0
+
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^CONFIG_PACKAGE_([A-Za-z0-9_.+-]+)=y$", line.strip())
+        if m and m.group(1) in orphans:
+            out.append(f"# CONFIG_PACKAGE_{m.group(1)} is not set")
+        else:
+            out.append(line)
+    cfg_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+    print("已关闭 %d 个孤立子选项: %s"
+          % (len(orphans), " ".join(sorted(orphans))))
+    return len(orphans)
 
 
 if __name__ == "__main__":

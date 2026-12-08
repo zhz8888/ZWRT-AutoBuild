@@ -55,4 +55,17 @@ elif [ -n "$total" ] && [ "${enabled:-0}" -lt "$total" ]; then
   echo "::warning::只有 ${enabled:-0} / ${total} 个机型被启用"
 fi
 
+# defconfig 会把上游 default y 的子选项一并展开（passwall 的 Xray 在 aarch64
+# 上默认开启、rclone 的 webui 也是）。本体包没选中时这些项仍出现在 .config
+# 里，虽然不产出包，但会让人误判已装对应功能。放在 defconfig 之后清理，
+# 再跑一次 defconfig 让 kconfig 确认这些显式关闭不被覆盖。
+if [ "$rc" -eq 0 ]; then
+  python3 "$(dirname "${BASH_SOURCE[0]}")/gen-config.py" --prune "$ROOT"
+  make defconfig >/dev/null
+  rebound=$(grep -cE '^CONFIG_PACKAGE_[A-Za-z0-9_.+-]+_INCLUDE_.*=y$' .config || true)
+  if [ "${rebound:-0}" -gt 0 ]; then
+    echo "::warning::仍有 ${rebound} 个 _INCLUDE_ 子选项为 y，请人工确认其本体是否已选中"
+  fi
+fi
+
 exit ${rc}
