@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 校验生成的 .config：额外软件包与原版主题没有被依赖裁剪掉，
-# 且至少选中了一个机型。
+# 防火墙只有 nftables 版本、且至少选中了一个机型。
 #
 # 用法: validate-config.sh <ZWRT 源码目录>
 set -euo pipefail
@@ -19,6 +19,23 @@ for pkg in ${EXTRA_PACKAGES} luci-theme-bootstrap luci-theme-design; do
     rc=1
   fi
 done
+
+# firewall 与 firewall4 都 PROVIDES:=uci-firewall，而 luci-app-firewall 依赖
+# uci-firewall。两个包同时进仓库时，apk 解析出两个提供者、版本号又对不上
+# （firewall 2025-10-03 / firewall4 2025-03-17），镜像打包阶段会直接报
+#
+#   ERROR: unable to select packages:
+#     firewall-...: conflicts: firewall4-...[uci-firewall=...]
+#
+# OpenWrt 25.x 用的是 nftables 的 firewall4，这里强制只保留它。
+if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
+  echo "::error::firewall（旧版 iptables）被选中，会与 firewall4 冲突；应只保留 firewall4"
+  rc=1
+fi
+if ! grep -q '^CONFIG_PACKAGE_firewall4=' .config; then
+  echo "::error::firewall4 未被选中，镜像将没有防火墙"
+  rc=1
+fi
 
 enabled=$(grep -c '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config || true)
 total=$(wc -w <<< "${ZWRT_DEVICES}")

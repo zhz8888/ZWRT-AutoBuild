@@ -13,6 +13,12 @@ name: ZWRT 自动构建
 # 若拆成两次构建且一边开了 CONFIG_ALL_KMODS、另一边没开，两者 vermagic 不同，
 # 软件包会被 opkg/apk 直接拒装。因此这里只跑一次 make world，同时产出全部产物。
 #
+# 内核模块默认只编固件实际需要的（由 DEVICE_PACKAGES 及依赖决定）。
+# 全量编 CONFIG_ALL_KMODS 会逐个撞上内核 7.3 与 ZWRT 上游的 FILES/DEPENDS
+# 声明不一致，已发现 dma-buf、libie、libeth、sound-core、iio-bme680、
+# phy-airoha-en8811h、ixgbe 等 7 处。这些缺陷不影响固件本身，只阻断构建，
+# 所以默认关闭；确需完整 kmod 仓库时用 build_all_kmods 开启。
+#
 # 每台设备的镜像会在其自身 DEVICE_PACKAGES 之上追加以下软件包：
 #   luci-app-zte-iptv、luci-app-prism、luci-app-fwupdate、
 #   luci-theme-aurora（并设为默认 LuCI 主题）、luci-app-aurora-config
@@ -39,7 +45,11 @@ on:
         required: false
         default: ''
       build_packages:
-        description: '是否额外编出全量用户态软件包仓库（内核模块始终全量编出）'
+        description: '是否额外编出全量用户态软件包仓库'
+        type: boolean
+        default: false
+      build_all_kmods:
+        description: '是否全量编出内核模块（默认只编固件需要的；全量会撞上内核 7.3 的上游缺陷）'
         type: boolean
         default: false
       release_tag:
@@ -145,10 +155,14 @@ jobs:
       - name: 生成 .config
         env:
           # 手动触发时取输入值；定时触发没有输入，按默认关闭全量用户态包。
-          # 内核模块始终全量编出，不受此开关影响。
           BUILD_ALL_PACKAGES: ${{ github.event.inputs.build_packages == 'true' && '1' || '0' }}
+          # 内核模块默认只编固件需要的。全量编会撞上内核 7.3 与 ZWRT 上游
+          # 的 FILES/DEPENDS 声明不一致（dma-buf、libie、libeth、sound-core 等），
+          # 这些缺陷不影响固件，只阻断构建。
+          BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
         run: |
           echo "全量用户态软件包: $([ "$BUILD_ALL_PACKAGES" = "1" ] && echo 开启 || echo 关闭)"
+          echo "全量内核模块: $([ "$BUILD_ALL_KMODS" = "1" ] && echo 开启 || echo 关闭)"
           python3 repo/scripts/gen-config.py zwrt
 
       - name: 校验配置并执行 defconfig
