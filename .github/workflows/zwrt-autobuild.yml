@@ -169,6 +169,9 @@ jobs:
         run: bash repo/scripts/validate-config.sh zwrt
 
       - name: 预下载源码包
+        # 失败不会中断构建，脚本会列出失败清单。GitHub 运行器直连
+        # raw.githubusercontent.com 正常，故不设 RAW_GITHUB_PROXY；
+        # 本地复现时若卡在该域名，可设它让脚本经镜像重试。
         run: bash repo/scripts/download-sources.sh zwrt
 
       - name: 编译（make world）
