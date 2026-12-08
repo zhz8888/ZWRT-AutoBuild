@@ -1,0 +1,44 @@
+diff --git a/package/kernel/linux/modules/hwmon.mk b/package/kernel/linux/modules/hwmon.mk
+index 78b592c..75796b1 100644
+--- a/package/kernel/linux/modules/hwmon.mk
++++ b/package/kernel/linux/modules/hwmon.mk
+@@ -754,7 +754,7 @@ define KernelPackage/polynomial
+   TITLE:=polynomial support
+   KCONFIG:=CONFIG_POLYNOMIAL
+   HIDDEN:=1
+-  FILES:=$(LINUX_DIR)/lib/polynomial.ko
++  FILES:=$(LINUX_DIR)/lib/math/polynomial.ko
+   AUTOLOAD:=$(call AutoProbe, polynomial)
+ endef
+ 
+diff --git a/package/kernel/linux/modules/lib.mk b/package/kernel/linux/modules/lib.mk
+index 3f8fe4c..eb3aab4 100644
+--- a/package/kernel/linux/modules/lib.mk
++++ b/package/kernel/linux/modules/lib.mk
+@@ -30,7 +30,7 @@ define KernelPackage/lib-crc-itu-t
+   SUBMENU:=$(LIB_MENU)
+   TITLE:=CRC ITU-T V.41 support
+   KCONFIG:=CONFIG_CRC_ITU_T
+-  FILES:=$(LINUX_DIR)/lib/crc-itu-t.ko
++  FILES:=$(LINUX_DIR)/lib/$(if $(K618),crc/)crc-itu-t.ko
+   AUTOLOAD:=$(call AutoProbe,crc-itu-t)
+ endef
+ 
+@@ -45,7 +45,7 @@ define KernelPackage/lib-crc7
+   SUBMENU:=$(LIB_MENU)
+   TITLE:=CRC7 support
+   KCONFIG:=CONFIG_CRC7
+-  FILES:=$(LINUX_DIR)/lib/crc7.ko
++  FILES:=$(LINUX_DIR)/lib/$(if $(K618),crc/)crc7.ko
+   AUTOLOAD:=$(call AutoProbe,crc7)
+ endef
+ 
+@@ -60,7 +60,7 @@ define KernelPackage/lib-crc8
+   SUBMENU:=$(LIB_MENU)
+   TITLE:=CRC8 support
+   KCONFIG:=CONFIG_CRC8
+-  FILES:=$(LINUX_DIR)/lib/crc8.ko
++  FILES:=$(LINUX_DIR)/lib/$(if $(K618),crc/)crc8.ko
+   AUTOLOAD:=$(call AutoProbe,crc8)
+ endef
+ 

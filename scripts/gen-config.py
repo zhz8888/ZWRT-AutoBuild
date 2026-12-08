@@ -9,9 +9,10 @@ kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置的 md5
 软件包将无法安装到镜像上。因此这里只生成一份统一配置。
 
 编译范围按用途分两层，不追求「全量」：
-  - 内核模块：开 CONFIG_ALL_KMODS，全量编出。
-    原因是 kmod 与内核版本/vermagic 强绑定，用户装包时最常缺的就是
-    某个 kmod，而它们体积小、编译快、失败率低，全量编是合理的。
+  - 内核模块：默认只编固件实际需要的（由 DEVICE_PACKAGES 及依赖决定）。
+    全量编 CONFIG_ALL_KMODS 会逐个撞上内核 7.3 与 ZWRT 上游的 FILES/DEPENDS
+    声明不一致，这些缺陷不影响固件本身，只阻断构建。确需完整 kmod 仓库时
+    用 BUILD_ALL_KMODS=1 开启。
   - 用户态软件包：只编镜像实际用到的（DEVICE_PACKAGES + EXTRA_PACKAGES
     及其依赖），不开 CONFIG_ALL。
     CONFIG_ALL 会把 feeds 里上千个包全部拉进来，其中 rust、net-tools、
@@ -22,6 +23,7 @@ kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置的 md5
   EXTRA_PACKAGES      每台设备额外追加的软件包（空格分隔）
   DEVICES_INPUT       手动指定的机型子集（空格分隔，留空表示全部）
   BUILD_ALL_PACKAGES  1 表示额外编出全量用户态软件包仓库（CONFIG_ALL）
+  BUILD_ALL_KMODS     1 表示全量编出内核模块（CONFIG_ALL_KMODS）
   GITHUB_ENV          GitHub Actions 环境文件，用于输出 ZWRT_DEVICES
 """
 
@@ -57,6 +59,9 @@ def main() -> int:
     # 默认不编全量用户态包：与工作流的 build_packages 默认值保持一致。
     # 只有明确传入 1 / true 才开启，其余（0 / false / 空）一律关闭。
     all_packages = os.environ.get("BUILD_ALL_PACKAGES", "").strip().lower() in ("1", "true")
+    # 内核模块默认只编固件需要的；全量编会撞上内核 7.3 的 FILES/DEPENDS 缺陷，
+    # 详见下方 CONFIG_ALL_KMODS 处的注释。
+    all_kmods = os.environ.get("BUILD_ALL_KMODS", "").strip().lower() in ("1", "true")
 
     found = discover_devices(root)
     if not found:
@@ -88,9 +93,22 @@ def main() -> int:
         "CONFIG_CCACHE=y",
     ]
 
-    # 内核模块始终全量编出：kmod 与 vermagic 强绑定，体积小、失败率低，
-    # 用户装包时最常缺的就是某个 kmod。这一项不影响用户态包的选取范围。
-    lines.append("CONFIG_ALL_KMODS=y")
+    # 内核模块默认不全量编出。
+    #
+    # 曾默认开 CONFIG_ALL_KMODS=y，理由是 kmod 与 vermagic 强绑定、体积小，
+    # 用户装包时最常缺的就是某个 kmod。但实测这条路上游缺陷太多：内核 7.3
+    # 把若干模块改成内置或拆成多个 .ko，而 ZWRT 的 FILES/DEPENDS 声明没跟上，
+    # 全量编会逐个撞到，已发现的有：
+    #   - dma-buf：dma-shared-buffer.ko 已并入 dma-buf.o（obj-y 内置）
+    #   - libie / libeth：内核拆成 libie_adminq/libie_fwlog、libeth_xdp
+    #   - sound-core：snd-compress.ko 因 CONFIG_SOUND 未开而不产出
+    #   - iio-bme680、phy-airoha-en8811h、ixgbe：FILES/DEPENDS 不全
+    # 这些都不影响固件本身，只在全量编 kmod 时阻断构建。
+    #
+    # 因此默认只编固件实际需要的 kmod（由 DEVICE_PACKAGES 及依赖决定），
+    # 需要完整 kmod 仓库时用 BUILD_ALL_KMODS=1 显式开启。
+    if all_kmods:
+        lines.append("CONFIG_ALL_KMODS=y")
 
     if all_packages:
         # 额外编出全量用户态软件包仓库。会拉入 feeds 里上千个包，
@@ -100,6 +118,34 @@ def main() -> int:
             "CONFIG_ALL=y",
             "CONFIG_ALL_NONSHARED=y",
         ]
+
+    # 兜底：确保 CRC 模块被编成模块。
+    #
+    # target/linux/generic/config-7.3 里 CONFIG_CRC_ITU_T 被显式设为 not set。
+    # 正常情况下 package-metadata.pl 会因 kmod-lib-crc-itu-t 被 CONFIG_ALL_KMODS
+    # 选中而把 .config.override 里对应项提升为 m，这里再加一道显式声明，
+    # 避免依赖该机制的隐式行为。
+    #
+    # 注意：内核 7.3 把 CRC 代码移到了 lib/crc/ 子目录，仅修配置不足以解决问题，
+    # 还需 scripts/patches/fix-kernel-7.3-crc-paths.patch 修正 FILES 路径。
+    lines += [
+        "CONFIG_CRC_ITU_T=m",
+    ]
+
+    # 防火墙只保留 nftables 版 firewall4。
+    #
+    # firewall 与 firewall4 都 PROVIDES:=uci-firewall，而 luci-app-firewall
+    # 依赖 uci-firewall。两个包同时进仓库时 apk 解析出两个提供者，版本号
+    # 又对不上（firewall 2025-10-03 / firewall4 2025-03-17），镜像打包报：
+    #
+    #   ERROR: unable to select packages:
+    #     firewall-...: conflicts: firewall4-...[uci-firewall=...]
+    #
+    # OpenWrt 25.x 用的是 nftables，这里显式关闭旧版。
+    lines += [
+        "# CONFIG_PACKAGE_firewall is not set",
+        "CONFIG_PACKAGE_firewall4=y",
+    ]
 
     # 原版主题保持安装，Aurora 通过 uci-defaults 成为默认主题
     lines += [
@@ -118,7 +164,8 @@ def main() -> int:
             fh.write("ZWRT_DEVICES_ALL=%s\n" % " ".join(found))
 
     print(f"已选择 {len(devices)} / {len(found)} 个机型: {' '.join(devices)}")
-    print("内核模块: 全量（CONFIG_ALL_KMODS=y）")
+    print("内核模块: %s" % ("全量（CONFIG_ALL_KMODS=y）" if all_kmods
+                           else "仅镜像所需及其依赖"))
     print(f"用户态软件包: {'全量（CONFIG_ALL=y）' if all_packages else '仅镜像所需及其依赖'}")
     return 0
 

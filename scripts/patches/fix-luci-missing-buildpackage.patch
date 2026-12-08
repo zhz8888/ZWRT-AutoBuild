@@ -1,0 +1,88 @@
+补上 7 个 luci 包缺失的 BuildPackage 调用。
+
+这些包的 Makefile 都正确 include 了 feeds/luci/luci.mk，但结尾只有一行
+注释「# call BuildPackage - OpenWrt buildroot signature」，没有真正的
+$(eval $(call BuildPackage,<包名>)) 调用。
+
+后果：包系统扫不到它们，tmp/.config-package.in 里没有对应 config 项，
+即使 DEVICE_PACKAGES 明确引用，也会在镜像打包阶段报
+
+  ERROR: unable to select packages:
+    luci-app-zte-iptv (no such package):
+      required by: world[luci-app-zte-iptv]
+
+而且这类失败只在 CONFIG_ALL_KMODS 关闭、包必须由 DEVICE_PACKAGES 显式
+拉入时才暴露——全量编 kmod 时会被顺带选中，问题一直隐藏着。
+
+补齐调用后，7 个包都能正常进入配置与 apk 仓库。
+
+diff --git a/package/fxfall/luci-app-flowproxy/Makefile b/package/fxfall/luci-app-flowproxy/Makefile
+index 3cb0639..85685c8 100644
+--- a/package/fxfall/luci-app-flowproxy/Makefile
++++ b/package/fxfall/luci-app-flowproxy/Makefile
+@@ -57,3 +57,5 @@ endef
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-flowproxy))
+diff --git a/package/fxfall/luci-theme-design/Makefile b/package/fxfall/luci-theme-design/Makefile
+index 57279e2..ae9cf19 100755
+--- a/package/fxfall/luci-theme-design/Makefile
++++ b/package/fxfall/luci-theme-design/Makefile
+@@ -22,3 +22,5 @@ endef
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-theme-design))
+diff --git a/package/zte/luci-app-zte-fwslot/Makefile b/package/zte/luci-app-zte-fwslot/Makefile
+index 6449ce9..c44872f 100644
+--- a/package/zte/luci-app-zte-fwslot/Makefile
++++ b/package/zte/luci-app-zte-fwslot/Makefile
+@@ -12,3 +12,5 @@ PKG_LICENSE:=GPL-2.0-only
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zte-fwslot))
+diff --git a/package/zte/luci-app-zte-iptv/Makefile b/package/zte/luci-app-zte-iptv/Makefile
+index c6ef973..be9f3f1 100644
+--- a/package/zte/luci-app-zte-iptv/Makefile
++++ b/package/zte/luci-app-zte-iptv/Makefile
+@@ -23,3 +23,5 @@ endef
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zte-iptv))
+diff --git a/package/zte/luci-app-zte-mtwifi/Makefile b/package/zte/luci-app-zte-mtwifi/Makefile
+index 43e7a59..1d02328 100644
+--- a/package/zte/luci-app-zte-mtwifi/Makefile
++++ b/package/zte/luci-app-zte-mtwifi/Makefile
+@@ -24,3 +24,5 @@ endef
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zte-mtwifi))
+diff --git a/package/zte/luci-app-zte-pon/Makefile b/package/zte/luci-app-zte-pon/Makefile
+index c9084ff..ced9e38 100644
+--- a/package/zte/luci-app-zte-pon/Makefile
++++ b/package/zte/luci-app-zte-pon/Makefile
+@@ -13,3 +13,5 @@ PKG_LICENSE:=GPL-2.0-only
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zte-pon))
+diff --git a/package/zte/luci-app-zte-sqm/Makefile b/package/zte/luci-app-zte-sqm/Makefile
+index 158afe6..1d4edc5 100644
+--- a/package/zte/luci-app-zte-sqm/Makefile
++++ b/package/zte/luci-app-zte-sqm/Makefile
+@@ -19,3 +19,5 @@ endef
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zte-sqm))
