@@ -132,6 +132,21 @@ def main() -> int:
         "CONFIG_CRC_ITU_T=m",
     ]
 
+    # 防火墙只保留 nftables 版 firewall4。
+    #
+    # firewall 与 firewall4 都 PROVIDES:=uci-firewall，而 luci-app-firewall
+    # 依赖 uci-firewall。两个包同时进仓库时 apk 解析出两个提供者，版本号
+    # 又对不上（firewall 2025-10-03 / firewall4 2025-03-17），镜像打包报：
+    #
+    #   ERROR: unable to select packages:
+    #     firewall-...: conflicts: firewall4-...[uci-firewall=...]
+    #
+    # OpenWrt 25.x 用的是 nftables，这里显式关闭旧版。
+    lines += [
+        "# CONFIG_PACKAGE_firewall is not set",
+        "CONFIG_PACKAGE_firewall4=y",
+    ]
+
     # 原版主题保持安装，Aurora 通过 uci-defaults 成为默认主题
     lines += [
         "CONFIG_PACKAGE_luci-theme-bootstrap=y",
