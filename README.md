@@ -27,6 +27,8 @@
 │   ├── publish-release.sh                # 创建或替换 GitHub Release
 │   ├── publish-branch.sh                 # 推送产物到 ci-artifact 分支
 │   └── prune-branches.sh                 # 清理历史 ci-artifact 分支
+├── docs/
+│   └── LOCAL-BUILD.md                    # 本地构建指南（验收标准与故障排查）
 ├── .gitattributes                        # 锁定 LF 换行
 ├── LICENSE
 └── README.md
@@ -198,19 +200,23 @@ targets/zte/zx279133/
 
 ## 本地复现
 
-脚本不依赖 CI 环境，可在 Linux 或 WSL 中单独运行。以下命令均在**仓库根目录**执行：
+脚本不依赖 CI 环境，可在 Linux 或 WSL 中单独运行。完整的步骤、验收标准、
+常见故障与增量构建方式见 **[docs/LOCAL-BUILD.md](docs/LOCAL-BUILD.md)**。
+
+以下是最短路径，均在**仓库根目录**执行：
 
 ```bash
-# 1. 准备源码树（需要 AURORA_THEME_REPO / AURORA_CONFIG_REPO）
+# 1. 准备源码树（需要 AURORA_THEME_REPO / AURORA_CONFIG_REPO / LUCKY_REPO）
 git clone --depth 1 https://github.com/fxfall/ZWRT.git zwrt
 export AURORA_THEME_REPO=https://github.com/eamonxg/luci-theme-aurora.git
 export AURORA_CONFIG_REPO=https://github.com/eamonxg/luci-app-aurora-config.git
 export LUCKY_REPO=https://github.com/gdy666/luci-app-lucky.git
 bash scripts/prepare-tree.sh zwrt
+bash scripts/aurora-default-theme.sh zwrt
+bash scripts/apply-patches.sh zwrt
 
 # 2. 生成配置（EXTRA_PACKAGES / DEVICES_INPUT / BUILD_ALL_PACKAGES 可选）
 export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
-export BUILD_ALL_PACKAGES=1
 python3 scripts/gen-config.py zwrt
 bash scripts/validate-config.sh zwrt
 
