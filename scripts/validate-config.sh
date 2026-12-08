@@ -5,6 +5,10 @@
 # 用法: validate-config.sh <ZWRT 源码目录>
 set -euo pipefail
 
+# 必须在 cd 之前解析脚本所在目录：BASH_SOURCE 可能是相对路径（CI 里就是
+# repo/scripts/validate-config.sh），cd 进源码树后再拼会指向错误位置。
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 ROOT="$(cd "${1:?用法: validate-config.sh <ZWRT 源码目录>}" && pwd)"
 cd "$ROOT"
 
@@ -13,7 +17,9 @@ make defconfig
 rc=0
 
 # 逐个确认额外软件包与两个原版主题仍然被选中
-for pkg in ${EXTRA_PACKAGES} luci-theme-bootstrap luci-theme-design; do
+# EXTRA_PACKAGES 在 CI 里由工作流 env 提供；本地直跑时可能没设，
+# 用 :- 兜底避免 set -u 中断。空值时只校验两个原版主题。
+for pkg in ${EXTRA_PACKAGES:-} luci-theme-bootstrap luci-theme-design; do
   if ! grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
     echo "::error::CONFIG_PACKAGE_${pkg} 被 defconfig 裁剪掉了（依赖不满足？）"
     rc=1
@@ -60,7 +66,7 @@ fi
 # 里，虽然不产出包，但会让人误判已装对应功能。放在 defconfig 之后清理，
 # 再跑一次 defconfig 让 kconfig 确认这些显式关闭不被覆盖。
 if [ "$rc" -eq 0 ]; then
-  python3 "$(dirname "${BASH_SOURCE[0]}")/gen-config.py" --prune "$ROOT"
+  python3 "$SCRIPT_DIR/gen-config.py" --prune "$ROOT"
   make defconfig >/dev/null
   rebound=$(grep -cE '^CONFIG_PACKAGE_[A-Za-z0-9_.+-]+_INCLUDE_.*=y$' .config || true)
   if [ "${rebound:-0}" -gt 0 ]; then
