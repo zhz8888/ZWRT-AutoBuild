@@ -13,7 +13,9 @@
 #   GITHUB_ENV     ZWRT_SHA / ZWRT_SHA_SHORT / ZWRT_REF_RESOLVED
 set -euo pipefail
 
-# CI 之外（本地复现）没有 GITHUB_ENV，直接引用会让 set -u 报错中断。
+# CI 之外（本地复现）没有 GITHUB_OUTPUT / GITHUB_ENV，
+# 直接引用会让 set -u 报错中断。
+OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 ENVFILE="${GITHUB_ENV:-/dev/null}"
 
 REPO="${1:?用法: resolve-commit.sh <仓库全名> <引用>}"
