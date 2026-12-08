@@ -13,6 +13,9 @@
 #   kmods 包内为 <内核版本>/
 set -euo pipefail
 
+# CI 之外（本地复现）没有 GITHUB_ENV，直接引用会让 set -u 报错中断。
+ENVFILE="${GITHUB_ENV:-/dev/null}"
+
 CALLER_PWD="$(pwd)"
 
 ROOT="$(cd "${1:?用法: pack-packages.sh <ZWRT 源码目录> <输出目录>}" && pwd)"
@@ -49,10 +52,10 @@ vermagic=${vermagic:-unknown}
 echo "内核版本: $kver"
 echo "发布号: $krel"
 echo "vermagic: $vermagic"
-echo "ZWRT_KVER=$kver"         >> "$GITHUB_ENV"
-echo "ZWRT_KREL=$krel"         >> "$GITHUB_ENV"
-echo "ZWRT_VERMAGIC=$vermagic" >> "$GITHUB_ENV"
-echo "ZWRT_STAMP=$stamp"       >> "$GITHUB_ENV"
+echo "ZWRT_KVER=$kver"         >> "$ENVFILE"
+echo "ZWRT_KREL=$krel"         >> "$ENVFILE"
+echo "ZWRT_VERMAGIC=$vermagic" >> "$ENVFILE"
+echo "ZWRT_STAMP=$stamp"       >> "$ENVFILE"
 
 # 用户态软件包位于 bin/packages/<架构>/<feed>/，压缩包保持同样的层级
 mkdir -p "$STAGE/packages"

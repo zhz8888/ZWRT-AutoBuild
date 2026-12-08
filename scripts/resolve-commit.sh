@@ -13,6 +13,9 @@
 #   GITHUB_ENV     ZWRT_SHA / ZWRT_SHA_SHORT / ZWRT_REF_RESOLVED
 set -euo pipefail
 
+# CI 之外（本地复现）没有 GITHUB_ENV，直接引用会让 set -u 报错中断。
+ENVFILE="${GITHUB_ENV:-/dev/null}"
+
 REPO="${1:?用法: resolve-commit.sh <仓库全名> <引用>}"
 REF="${2:?用法: resolve-commit.sh <仓库全名> <引用>}"
 
@@ -41,9 +44,9 @@ echo "引用: ${REF}"
 echo "提交: ${SHA}"
 echo "短哈希: ${SHORT}"
 
-echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-echo "short=${SHORT}" >> "$GITHUB_OUTPUT"
+echo "sha=${SHA}" >> "$OUTPUT"
+echo "short=${SHORT}" >> "$OUTPUT"
 
-echo "ZWRT_SHA=${SHA}" >> "$GITHUB_ENV"
-echo "ZWRT_SHA_SHORT=${SHORT}" >> "$GITHUB_ENV"
-echo "ZWRT_REF_RESOLVED=${REF}" >> "$GITHUB_ENV"
+echo "ZWRT_SHA=${SHA}" >> "$ENVFILE"
+echo "ZWRT_SHA_SHORT=${SHORT}" >> "$ENVFILE"
+echo "ZWRT_REF_RESOLVED=${REF}" >> "$ENVFILE"

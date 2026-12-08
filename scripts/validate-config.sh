@@ -38,13 +38,20 @@ if ! grep -q '^CONFIG_PACKAGE_firewall4=' .config; then
 fi
 
 enabled=$(grep -c '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config || true)
-total=$(wc -w <<< "${ZWRT_DEVICES}")
-echo "已启用的机型: ${enabled:-0} / ${total}"
+# ZWRT_DEVICES 由 gen-config.py 写进 GITHUB_ENV，只在 CI 里存在。
+# 本地直跑时该变量为空，这里退化为只报告实际启用的机型数，不做分母比较。
+if [ -n "${ZWRT_DEVICES:-}" ]; then
+  total=$(wc -w <<< "${ZWRT_DEVICES}")
+  echo "已启用的机型: ${enabled:-0} / ${total}"
+else
+  total=""
+  echo "已启用的机型: ${enabled:-0}（未提供 ZWRT_DEVICES，跳过分母比较）"
+fi
 
 if [ "${enabled:-0}" -eq 0 ]; then
   echo "::error::没有任何机型被选中"
   rc=1
-elif [ "${enabled:-0}" -lt "$total" ]; then
+elif [ -n "$total" ] && [ "${enabled:-0}" -lt "$total" ]; then
   echo "::warning::只有 ${enabled:-0} / ${total} 个机型被启用"
 fi
 
