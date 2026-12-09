@@ -288,9 +288,21 @@ apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使
 
 | job | 超时 | 职责 |
 | :--- | ---: | :--- |
-| 构建镜像与软件包 | 350 分钟 | 检出、准备、配置、编译、打包、上传 artifact |
-| 发布 Release | 60 分钟 | 下载 artifact、展平、生成校验和、创建 Release |
-| 上传产物到分支 | 30 分钟 | 推送固件与原始 `.apk` 到 `ci-artifact` 分支并清理旧分支 |
+| 构建 SDK 工具链 | 120 分钟 | 只编工具链与宿主机工具，把 `staging_dir` 打包进 Actions 缓存；命中缓存时直接复用 |
+| 构建镜像与软件包 | 350 分钟 | 检出、准备、配置、编译、打包、上传 artifact；解压 SDK 缓存并注入工具链 stamp，跳过工具链重编 |
+| 发布 Release 与产物分支 | 60 分钟 | 下载 artifact、展平、生成校验和、创建 Release，并推送固件与原始 `.apk` 到 `ci-artifact` 分支 |
+
+发布步骤合并在一个 job 里：两件事都要下载同一批 artifact、读同一份
+`build-meta.env`，拆开等于把相同的准备重复一遍，摘要也会各写一半。
+
+SDK 缓存的 key 只取 `toolchain/`、`tools/`、`include/`、目标定义、内核版本与
+头文件补丁、以及本仓库 `scripts/patches/` 的哈希，不随每周 ZWRT 提交失效；
+只有工具链或内核头文件来源变化时才重建。镜像 job 通过 `needs: build-sdk`
+沿用同一个 ZWRT 提交，避免两个 job 解析到不同 commit。
+
+源码包（`zwrt/dl`）**不进缓存**：完整构建后它接近 10 GiB，而公开仓库的
+Actions 缓存配额只有 10 GB，保存它会把约 190 MiB 的 SDK 缓存挤出去。
+运行器在境外，每次直连下载约 1.2 GB 比维护这份缓存更划算。
 
 `build.sh` 用退出码区分三种结果，工作流据此决定是否继续：
 
@@ -334,14 +346,13 @@ bash scripts/collect-images.sh zwrt out/images
 bash scripts/pack-packages.sh zwrt dist
 ```
 
-### 本地特有的两个开关
+### 本地特有的开关
 
-CI 用 GitHub 托管运行器，直连各上游正常；国内自建机需要这两项：
+CI 用 GitHub 托管运行器，直连各上游正常；国内自建机需要这一项：
 
 | 变量 | 作用 |
 | :--- | :--- |
 | `RAW_GITHUB_PROXY` | 形如 `https://gh-proxy.com/`。`download-sources.sh` 只对声明了 `raw.githubusercontent.com` 源的失败包逐包经此重试 |
-| `CCACHE_DIR` | ccache 目录，如 `$HOME/.ccache-zwrt`。不设则每次全量重编 |
 
 `download-sources.sh` 失败不会中断构建，但**必须看它输出的失败清单**——
 缺失的包会拖到编译阶段才失败，届时日志里只有一行与真正原因相距很远的

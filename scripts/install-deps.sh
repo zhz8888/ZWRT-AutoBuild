@@ -5,7 +5,7 @@ set -euo pipefail
 sudo apt-get update -qq
 sudo apt-get install -y --no-install-recommends \
   autoconf automake autopoint bc binutils bison bzip2 build-essential \
-  ccache cmake cpio curl device-tree-compiler diffstat file flex gawk \
+  cmake cpio curl device-tree-compiler diffstat file flex gawk \
   gettext gperf git help2man intltool libelf-dev libglib2.0-dev \
   libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev \
   libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev libz-dev \

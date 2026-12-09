@@ -99,7 +99,6 @@ def main() -> int:
         "CONFIG_TARGET_ROOTFS_SQUASHFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y",
-        "CONFIG_CCACHE=y",
     ]
 
     # 内核模块默认不全量编出。
