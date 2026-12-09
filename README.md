@@ -284,13 +284,18 @@ apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使
 
 ## 工作流结构
 
-三个 job 串行执行，各自独立超时：
+四个 job，SDK 与镜像构建串行，发布阶段并行，各自独立超时：
 
 | job | 超时 | 职责 |
 | :--- | ---: | :--- |
-| 构建镜像与软件包 | 350 分钟 | 检出、准备、配置、编译、打包、上传 artifact |
+| 构建 SDK 工具链 | 120 分钟 | 只编工具链与宿主机工具，把 `staging_dir` 打包进 Actions 缓存；命中缓存时直接复用 |
+| 构建镜像与软件包 | 350 分钟 | 检出、准备、配置、编译、打包、上传 artifact；解压 SDK 缓存并注入工具链 stamp，跳过工具链重编 |
 | 发布 Release | 60 分钟 | 下载 artifact、展平、生成校验和、创建 Release |
 | 上传产物到分支 | 30 分钟 | 推送固件与原始 `.apk` 到 `ci-artifact` 分支并清理旧分支 |
+
+SDK 缓存的 key 只取 `toolchain/`、`tools/`、`include/` 与目标核心文件的哈希，
+不随每周 ZWRT 提交失效；只有工具链源码变化时才重建。镜像 job 通过
+`needs: build-sdk` 沿用同一个 ZWRT 提交，避免两个 job 解析到不同 commit。
 
 `build.sh` 用退出码区分三种结果，工作流据此决定是否继续：
 

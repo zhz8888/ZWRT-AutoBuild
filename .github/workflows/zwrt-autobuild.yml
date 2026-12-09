@@ -80,11 +80,134 @@ env:
 
 jobs:
   # -------------------------------------------------------------------------
+  # 先构建 SDK 的工具链与宿主机工具，把 staging_dir 缓存起来。
+  # 镜像构建 job 会解压这份缓存并注入工具链 stamp，跳过工具链重编。
+  # 缓存键只取工具链/宿主工具/目标核心文件的哈希，不随每次 ZWRT 提交失效。
+  # -------------------------------------------------------------------------
+  build-sdk:
+    name: 构建 SDK 工具链
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      sdk-key: ${{ steps.sdk-key.outputs.key }}
+    steps:
+      - name: 检出本仓库
+        uses: actions/checkout@v7
+        with:
+          path: repo
+          fetch-depth: 1
+
+      - name: 解析 ZWRT 提交
+        id: resolve
+        run: bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "${ZWRT_REF}"
+
+      - name: 检出 ZWRT 源码
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.ZWRT_REPOSITORY }}
+          ref: ${{ steps.resolve.outputs.sha }}
+          path: zwrt
+          fetch-depth: 1
+
+      # 工具链、宿主工具、include 与目标核心文件决定 SDK 缓存是否可复用。
+      # 不把整个 ZWRT 提交放进 key，否则每周上游一有提交缓存就必然失效。
+      - name: 计算 SDK 缓存键
+        id: sdk-key
+        run: |
+          tool_hash=$(find zwrt/toolchain zwrt/tools zwrt/include -type f -print0 \
+            | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          target_hash=$(sha256sum \
+            zwrt/target/linux/zte/Makefile \
+            zwrt/target/linux/zte/target.mk \
+            zwrt/target/linux/zte/zx279133/target.mk 2>/dev/null \
+            | sha256sum | cut -d' ' -f1)
+          key="sdk-zwrt-v1-${RUNNER_OS}-${RUNNER_ARCH}-aarch64_cortex-a53-${tool_hash:0:24}-${target_hash:0:8}"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "SDK 缓存键：$key"
+
+      - name: 恢复 SDK 缓存
+        id: sdk-cache
+        uses: actions/cache@v6
+        with:
+          path: sdk-cache
+          key: ${{ steps.sdk-key.outputs.key }}
+
+      - name: 释放运行器磁盘空间
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: bash repo/scripts/free-disk.sh
+
+      - name: 安装宿主编译依赖
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: bash repo/scripts/install-deps.sh
+
+      - name: 缓存下载的源码包
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: zwrt/dl
+          key: dl-sdk-zwrt-${{ github.run_id }}
+          restore-keys: |
+            dl-zwrt-
+            dl-
+
+      - name: 准备源码树（feeds 与 Aurora 主题）
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: bash repo/scripts/prepare-tree.sh zwrt
+
+      - name: 设置 Aurora 为默认 LuCI 主题
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: bash repo/scripts/aurora-default-theme.sh zwrt
+
+      - name: 应用上游修正补丁
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: bash repo/scripts/apply-patches.sh zwrt
+
+      - name: 生成 .config
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        env:
+          BUILD_ALL_PACKAGES: ${{ github.event.inputs.build_packages == 'true' && '1' || '0' }}
+          BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
+        run: |
+          echo "全量用户态软件包: $([ "$BUILD_ALL_PACKAGES" = "1" ] && echo 开启 || echo 关闭)"
+          echo "全量内核模块: $([ "$BUILD_ALL_KMODS" = "1" ] && echo 开启 || echo 关闭)"
+          python3 repo/scripts/gen-config.py zwrt
+
+      - name: 校验配置并执行 defconfig
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: bash repo/scripts/validate-config.sh zwrt
+
+      - name: 编译工具链与宿主机工具
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          cd zwrt
+          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" prepare
+
+      - name: 打包 SDK 工具链缓存
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p sdk-cache
+          ( cd zwrt/staging_dir && tar -czf ../../sdk-cache/sdk-staging.tar.gz host toolchain-* )
+          ls -lh sdk-cache/sdk-staging.tar.gz
+
+      - name: 上传 SDK 缓存产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk
+          path: sdk-cache
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  # -------------------------------------------------------------------------
   # 单次构建：同一份 .config 编出全部机型镜像 + 全量软件包仓库，
   # 保证镜像里的 kernel 与 kmod 包的 vermagic 完全一致。
+  # SDK job 已缓存工具链；这里解压后只编目标包、内核与镜像。
   # -------------------------------------------------------------------------
   build:
     name: 构建镜像与软件包
+    needs: build-sdk
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -100,7 +223,11 @@ jobs:
       # 期间上游推送新提交会让产物与记录的哈希对不上。
       - name: 解析 ZWRT 提交哈希
         id: resolve
-        run: bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "${ZWRT_REF}"
+        run: |
+          # 沿用 SDK job 解析出的提交，保证 SDK 缓存与镜像构建使用同一份源码。
+          REF="${{ needs.build-sdk.outputs.sha }}"
+          [ -n "$REF" ] || REF="${ZWRT_REF}"
+          bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "$REF"
 
       - name: 检出 ZWRT 源码
         uses: actions/checkout@v7
@@ -110,6 +237,22 @@ jobs:
           ref: ${{ steps.resolve.outputs.sha }}
           path: zwrt
           fetch-depth: 1
+
+      # SDK job 已把工具链与宿主机工具打包进 sdk-cache/sdk-staging.tar.gz。
+      # 优先复用 Actions 缓存；同一次运行里缓存还没落盘时，用 artifact 兜底。
+      - name: 恢复 SDK 工具链缓存
+        id: sdk-cache
+        uses: actions/cache@v6
+        with:
+          path: sdk-cache
+          key: ${{ needs.build-sdk.outputs.sdk-key }}
+
+      - name: 下载 SDK 缓存产物
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk
+          path: sdk-artifact
 
       # 用固定密钥签名 apk 软件包索引。private-key.pem 写入构建树根目录后，
       # package/Makefile 发现它已存在，就不会再生成每次构建都不同的临时密钥；
@@ -189,6 +332,38 @@ jobs:
 
       - name: 校验配置并执行 defconfig
         run: bash repo/scripts/validate-config.sh zwrt
+
+      # SDK 缓存里只有 staging_dir/host 与 toolchain-*，没有主构建树的
+      # build_dir stamp。这里解压后补上工具链的 compile stamp，make 才会
+      # 跳过 ~30 分钟的工具链重编；宿主机工具仍按正常流程重编。
+      # stamp 用未来时间戳，避免 checkout 出来的源码 mtime 比 stamp 新。
+      - name: 解压 SDK 工具链缓存并注入 stamp
+        run: |
+          sdk_tar=""
+          if [ -f sdk-cache/sdk-staging.tar.gz ]; then
+            sdk_tar="sdk-cache/sdk-staging.tar.gz"
+            echo "使用 Actions 缓存中的 SDK 工具链"
+          elif [ -f sdk-artifact/sdk-staging.tar.gz ]; then
+            sdk_tar="sdk-artifact/sdk-staging.tar.gz"
+            echo "使用本次运行 artifact 中的 SDK 工具链"
+          else
+            echo "::warning::未找到 SDK 工具链缓存，回退到完整工具链构建"
+          fi
+          if [ -n "$sdk_tar" ]; then
+            mkdir -p zwrt/staging_dir
+            tar -C zwrt/staging_dir -xzf "$sdk_tar"
+            tc_dir="$(find zwrt/staging_dir -maxdepth 1 -type d -name 'toolchain-*' | head -1)"
+            if [ -z "$tc_dir" ]; then
+              echo "::warning::SDK 缓存中没有 toolchain 目录，回退到完整工具链构建"
+            else
+              mkdir -p "$tc_dir/stamp" zwrt/tmp
+              touch zwrt/tmp/.build
+              touch "$tc_dir/stamp/.gcc_final_installed" "$tc_dir/stamp/.toolchain_compile"
+              touch -d "2037-01-01 00:00:00" zwrt/tmp/.build \
+                "$tc_dir/stamp/.gcc_final_installed" "$tc_dir/stamp/.toolchain_compile"
+              echo "已注入 SDK 工具链 stamp，make world 将跳过工具链重编"
+            fi
+          fi
 
       - name: 预下载源码包
         # 失败不会中断构建，脚本会列出失败清单。GitHub 运行器直连
