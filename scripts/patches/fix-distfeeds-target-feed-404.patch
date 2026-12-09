@@ -1,0 +1,68 @@
+修正 distfeeds.list 里指向 target 专属源的 404 条目。
+
+上游 immortalwrt 的 releases/25.12-SNAPSHOT/targets/ 下没有 zte 这个 target，
+但 ZWRT 的 include/feeds.mk 仍无条件把
+
+  <url>/targets/<board>/<subtarget>/packages/packages.adb
+
+写进 /etc/apk/repositories.d/distfeeds.list。设备上执行 apk update 时该地址
+返回 404，整条更新会失败，连带通用 feed（base/luci/packages/routing/
+telephony）也拿不到索引。
+
+实测（2026-12-09，immortalwrt 25.12-SNAPSHOT）：
+
+  targets/zte/zx279133/packages/packages.adb       404
+  packages/aarch64_cortex-a53/base/packages.adb    200
+  packages/aarch64_cortex-a53/luci/packages.adb    200
+
+ABI 与官方源完全一致，纯用户态包可以直接从官方源安装：
+  libc 1.2.5-r5、libgcc1 14.3.0-r5、apk-openssl 3.0.5-r3
+
+新增 CONFIG_ZWRT_NO_TARGET_FEED（默认 y），开启时把 target 源与 kmods 源
+注释掉，只保留通用 feed。自建 target 源的人可以关掉它恢复原行为。
+
+注意：内核与 kmod 仍必须来自自建仓库，官方源没有 zte target。
+
+diff --git a/include/feeds.mk b/include/feeds.mk
+index f484a4e92b..a1b2c3d4e5 100644
+--- a/include/feeds.mk
++++ b/include/feeds.mk
+@@ -48,11 +48,11 @@ endef
+ # 1: destination file
+ define FeedSourcesAppendAPK
+ ( \
+-  echo '%U/targets/%S/packages/packages.adb'; \
++  echo '$(if $(CONFIG_ZWRT_NO_TARGET_FEED),# )%U/targets/%S/packages/packages.adb'; \
+   $(strip $(if $(CONFIG_PER_FEED_REPO), \
+ 	echo '%U/packages/%A/base/packages.adb'; \
+ 	$(if $(CONFIG_BUILDBOT), \
+-		echo '%U/targets/%S/kmods/$(LINUX_VERSION)-$(LINUX_RELEASE)-$(LINUX_VERMAGIC)/packages.adb';) \
++		echo '$(if $(CONFIG_ZWRT_NO_TARGET_FEED),# )%U/targets/%S/kmods/$(LINUX_VERSION)-$(LINUX_RELEASE)-$(LINUX_VERMAGIC)/packages.adb';) \
+ 	$(foreach feed,$(FEEDS_AVAILABLE), \
+ 		$(if $(CONFIG_FEED_$(feed)), \
+ 			echo '$(if $(filter m,$(CONFIG_FEED_$(feed))),# )%U/packages/%A/$(feed)/packages.adb';)))) \
+diff --git a/package/base-files/image-config.in b/package/base-files/image-config.in
+index 63f226e518..b2c3d4e5f6 100644
+--- a/package/base-files/image-config.in
++++ b/package/base-files/image-config.in
+@@ -281,4 +281,20 @@ menuconfig PER_FEED_REPO
+ 		If set, a separate repository is generated within bin/*/packages/
+ 		for the core packages and each enabled feed.
+ 
++config ZWRT_NO_TARGET_FEED
++	bool "Do not advertise the target-specific feed"
++	default y
++	help
++		Upstream immortalwrt has no 'zte' target, so the
++		'<url>/targets/zte/zx279133/packages/packages.adb' entry that
++		gets written into /etc/apk/repositories.d/distfeeds.list always
++		returns 404 and makes 'apk update' fail.
++
++		Keeping this enabled comments that entry out. The generic
++		feed (base/luci/packages/routing/telephony) for the matching
++		architecture is still advertised and works.
++
++		Disable it if you host a target-specific feed yourself and
++		want devices to pull kernel/kmod packages from it.
++
+ source "tmp/.config-feeds.in"
