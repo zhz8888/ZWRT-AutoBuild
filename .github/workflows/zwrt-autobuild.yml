@@ -105,6 +105,12 @@ jobs:
         id: resolve
         run: bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "${ZWRT_REF}"
 
+      # 固件版本里的构建日期。用北京时间，与发布标签、ci-artifact 分支名
+      # 保持同一时区，避免跨日时版本日期与标签日期对不上。
+      - name: 计算构建日期
+        id: builddate
+        run: echo "date=$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
       - name: 检出 ZWRT 源码
         uses: actions/checkout@v7
         with:
@@ -168,6 +174,8 @@ jobs:
         env:
           BUILD_ALL_PACKAGES: ${{ github.event.inputs.build_packages == 'true' && '1' || '0' }}
           BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
+          # 固件版本里的日期，与发布标签同用北京时间
+          BUILD_DATE: ${{ steps.builddate.outputs.date }}
         run: |
           echo "全量用户态软件包: $([ "$BUILD_ALL_PACKAGES" = "1" ] && echo 开启 || echo 关闭)"
           echo "全量内核模块: $([ "$BUILD_ALL_KMODS" = "1" ] && echo 开启 || echo 关闭)"
@@ -255,6 +263,11 @@ jobs:
           REF="${{ needs.build-sdk.outputs.sha }}"
           [ -n "$REF" ] || REF="${ZWRT_REF}"
           bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "$REF"
+
+      # 固件版本里的构建日期，与 build-sdk job 同样按北京时间取。
+      - name: 计算构建日期
+        id: builddate
+        run: echo "date=$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
 
       - name: 检出 ZWRT 源码
         uses: actions/checkout@v7
@@ -347,6 +360,8 @@ jobs:
           # 的 FILES/DEPENDS 声明不一致（dma-buf、libie、libeth、sound-core 等），
           # 这些缺陷不影响固件，只阻断构建。
           BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
+          # 固件版本里的日期，与发布标签同用北京时间
+          BUILD_DATE: ${{ steps.builddate.outputs.date }}
         run: |
           echo "全量用户态软件包: $([ "$BUILD_ALL_PACKAGES" = "1" ] && echo 开启 || echo 关闭)"
           echo "全量内核模块: $([ "$BUILD_ALL_KMODS" = "1" ] && echo 开启 || echo 关闭)"

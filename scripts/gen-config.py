@@ -24,6 +24,8 @@ kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置的 md5
   DEVICES_INPUT       手动指定的机型子集（空格分隔，留空表示全部）
   BUILD_ALL_PACKAGES  1 表示额外编出全量用户态软件包仓库（CONFIG_ALL）
   BUILD_ALL_KMODS     1 表示全量编出内核模块（CONFIG_ALL_KMODS）
+  ZWRT_SHA_SHORT      本次构建的 ZWRT 提交短哈希（resolve-commit.sh 产出）
+  BUILD_DATE          固件版本里的构建日期，格式 YYYYMMDD（北京时间）
   GITHUB_ENV          GitHub Actions 环境文件，用于输出 ZWRT_DEVICES
 """
 
@@ -31,6 +33,7 @@ import os
 import pathlib
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 
 # ---------------------------------------------------------------------------
 # 所有机型都装的 LuCI 中文语言包。
@@ -139,6 +142,54 @@ def discover_devices(root: pathlib.Path) -> list[str]:
     return found
 
 
+def build_version() -> tuple[str, str] | None:
+    """拼出写进固件的版本信息，返回 (VERSION_DIST, VERSION_NUMBER)。
+
+    为什么拆成两段：SR1010 固件头只有 32 字节，而 mkfw 收到的 -v 参数是
+    "$(VERSION_DIST) $(VERSION_NUMBER)"（见 target/linux/zte/image/Makefile），
+    两段加空格合起来必须短于 32 字节。
+
+    上游默认 VERSION_DIST=ImmortalWrt（12 字节），若 VERSION_NUMBER 再写
+    "ZWRT Weekly <日期> <哈希>"，合起来 40 字节，打包 SR1010 镜像时
+    sr1010-mkfw.py 的 put_str() 直接 sys.exit("value too long")，
+    而顶层 make 只打一句 "ERROR: target/linux failed to build."，极难定位。
+
+    因此把 VERSION_DIST 设为 "ZWRT"，VERSION_NUMBER 只放
+    "Weekly <YYYYMMDD> <7位哈希>"。设备上的 DISTRIB_DESCRIPTION 是
+    "%D %V %C"，正好拼出 "ZWRT Weekly 20261210 ad4ee5a"，
+    而固件头只占 28 字节。
+
+    日期取北京时间，与发布标签、ci-artifact 分支名同一天。CI 里由工作流
+    传入 BUILD_DATE，本地直跑时回退到当前北京时间。
+    短哈希取 ZWRT_SHA_SHORT 的前 7 位（git 标准短哈希长度）。
+    """
+    build_date = os.environ.get("BUILD_DATE", "").strip()
+    if not build_date:
+        # 本地直跑：按北京时间取当天。CI 上始终由工作流传入，走不到这里。
+        build_date = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+    if not re.fullmatch(r"\d{8}", build_date):
+        print(f"错误：BUILD_DATE 必须是 YYYYMMDD，实际为 {build_date!r}", file=sys.stderr)
+        return None
+
+    short = os.environ.get("ZWRT_SHA_SHORT", "").strip()
+    if not re.fullmatch(r"[0-9a-f]{7,40}", short):
+        print("错误：ZWRT_SHA_SHORT 缺失或格式不对（应为 7–40 位十六进制）。"
+              "它由 scripts/resolve-commit.sh 写入 GITHUB_ENV，"
+              "本地直跑时需自行设置。", file=sys.stderr)
+        return None
+
+    dist = "ZWRT"
+    number = f"Weekly {build_date} {short[:7]}"
+    # put_str() 要求 len(raw) < size，32 字节字段最多放 31 字节
+    header = f"{dist} {number}"
+    if len(header.encode("ascii")) >= 32:
+        print(f"错误：固件头版本串 {header!r} 共 {len(header)} 字节，"
+              "超过 SR1010 固件头 32 字节 H_VERSION 字段可容纳的 31 字节",
+              file=sys.stderr)
+        return None
+    return dist, number
+
+
 def main() -> int:
     # --prune 是给 validate-config.sh 在 defconfig 之后调用的后处理入口：
     # 生成配置时还不存在孤立子选项，它们要到 defconfig 展开上游 default y
@@ -162,6 +213,11 @@ def main() -> int:
     # 内核模块默认只编固件需要的；全量编会撞上内核 7.3 的 FILES/DEPENDS 缺陷，
     # 详见下方 CONFIG_ALL_KMODS 处的注释。
     all_kmods = os.environ.get("BUILD_ALL_KMODS", "").strip().lower() in ("1", "true")
+
+    version = build_version()
+    if version is None:
+        return 1
+    version_dist, version_number = version
 
     found = discover_devices(root)
     if not found:
@@ -190,6 +246,28 @@ def main() -> int:
         "CONFIG_TARGET_ROOTFS_SQUASHFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y",
+        # 固件版本：设备上显示为 "ZWRT Weekly <YYYYMMDD> <短哈希>"。
+        # include/version.mk 把 %D/%V 替换进 /etc/openwrt_release、
+        # /usr/lib/os-release、/etc/openwrt_version 与 /etc/banner。
+        #
+        # 拆成 DIST + NUMBER 两段，是为了同时满足两个约束：
+        #   * DISTRIB_DESCRIPTION 是 "%D %V %C"，需要 %D 为 ZWRT、%V 以
+        #     Weekly 开头，才能拼出完整的 "ZWRT Weekly ..."
+        #   * SR1010 固件头的 H_VERSION 只有 32 字节，而 mkfw 收到的
+        #     -v 是 "$(VERSION_DIST) $(VERSION_NUMBER)"，两段加空格必须
+        #     短于 32 字节。上游默认 DIST=ImmortalWrt 会把预算吃光。
+        #
+        # VERSIONOPT 必须显式打开：VERSION_DIST/VERSION_NUMBER 等符号写在
+        # package/base-files/image-config.in 的 "if VERSIONOPT" 块内，
+        # 而 VERSIONOPT 默认 n，且它自己又依赖 IMAGEOPT（默认也是 n，
+        # 见 scripts/package-metadata.pl 的 menuconfig IMAGEOPT）。
+        # 只设 CONFIG_VERSION_NUMBER 而不开这两个开关，defconfig 会认为
+        # 该符号不可见并把值丢掉，固件静默回落到上游默认的 25.12-SNAPSHOT。
+        # 两个都要开，缺一不可（已用 kconfig 实测）。
+        "CONFIG_IMAGEOPT=y",
+        "CONFIG_VERSIONOPT=y",
+        f'CONFIG_VERSION_DIST="{version_dist}"',
+        f'CONFIG_VERSION_NUMBER="{version_number}"',
     ]
 
     # 内核模块默认不全量编出。
@@ -296,6 +374,8 @@ def main() -> int:
             fh.write("ZWRT_DEVICES_ALL=%s\n" % " ".join(found))
 
     print(f"已选择 {len(devices)} / {len(found)} 个机型: {' '.join(devices)}")
+    print(f"固件版本: {version_dist} {version_number}"
+          f"（固件头 {len(version_dist) + 1 + len(version_number)} 字节）")
     print("内核模块: %s" % ("全量（CONFIG_ALL_KMODS=y）" if all_kmods
                            else "仅镜像所需及其依赖"))
     print(f"用户态软件包: {'全量（CONFIG_ALL=y）' if all_packages else '仅镜像所需及其依赖'}")

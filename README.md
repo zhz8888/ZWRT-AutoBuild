@@ -344,6 +344,80 @@ apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使
 
 手动指定 `release_tag` 时沿用该标签，名称仍按同一时刻的北京时间生成。
 
+### 固件内部版本号
+
+固件里显示的版本是 `ZWRT Weekly <YYYYMMDD> <短哈希>`，例如：
+
+```
+ZWRT Weekly 20261210 ad4ee5a
+```
+
+- 日期同样是**北京时间**，与发布标签同一天，跨日时不会出现「标签 12-10、版本 12-09」
+- 短哈希取 `ZWRT_SHA_SHORT` 的前 7 位（git 标准的短哈希长度）
+- 取不到短哈希时 `gen-config.py` 直接报错退出，不会产出无标识的固件
+
+写入路径：`gen-config.py` 把版本拆成两段写进 `.config`——
+
+```
+CONFIG_VERSION_DIST="ZWRT"
+CONFIG_VERSION_NUMBER="Weekly 20261210 ad4ee5a"
+```
+
+`include/version.mk` 的 `VERSION_SED_SCRIPT` 再把 `%D`/`%V` 替换进 base-files 的
+`/etc/openwrt_release`、`/etc/openwrt_version`、`/usr/lib/os-release` 与
+`/etc/banner`。因此**不需要改 ZWRT 源码或加补丁**。
+
+### 为什么必须拆成两段
+
+`sr1010-mkfw.py` 的固件头 `H_VERSION` 只有 32 字节，`put_str()` 在
+`len >= 32` 时直接 `sys.exit`，**不截断**。而 mkfw 收到的 `-v` 参数是
+`"$(VERSION_DIST) $(VERSION_NUMBER)"`（见 `target/linux/zte/image/Makefile`），
+两段加空格合起来必须短于 32 字节。
+
+上游默认 `VERSION_DIST=ImmortalWrt`（12 字节）。如果 `VERSION_NUMBER` 再写
+`ZWRT Weekly <日期> <哈希>`，合起来就是 40 字节，打包 SR1010 镜像时直接
+`value too long for 0x20-byte field`。更麻烦的是顶层 make 只打一句
+`ERROR: target/linux failed to build.`，真实原因被吞掉——这个坑踩了两次。
+
+拆成 `DIST=ZWRT` + `NUMBER=Weekly <日期> <7位哈希>` 后：
+
+| 位置 | 内容 |
+| :--- | :--- |
+| 固件头（32 字节限制） | `ZWRT Weekly 20261210 ad4ee5a`（28 字节） |
+| `/etc/openwrt_version` | `r38363`（上游 `%C`） |
+| `DISTRIB_DESCRIPTION` | `ZWRT Weekly 20261210 ad4ee5a r38363` |
+| `/usr/lib/os-release` `PRETTY_NAME` | `ZWRT Weekly 20261210 ad4ee5a` |
+
+`DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，正好得到完整形式。
+
+### 必须同时开的两个开关
+
+`VERSION_DIST`/`VERSION_NUMBER` 位于 `package/base-files/image-config.in`
+的 `if VERSIONOPT` 块内，而 `VERSIONOPT` 又依赖 `IMAGEOPT`，两者默认都是 `n`
+（见 `scripts/package-metadata.pl`）。少开任一个，`make defconfig` 都会认为
+该符号不可见、把值丢掉，固件静默回落到上游默认的 `25.12-SNAPSHOT`——不报错，
+只是版本号不对。
+
+`validate-config.sh` 对 `IMAGEOPT`、`VERSIONOPT`、`VERSION_DIST`、
+`VERSION_NUMBER` 四项都做校验，并额外检查 `DIST + 空格 + NUMBER` 是否
+< 32 字节。
+
+设备上查看：
+
+```sh
+cat /etc/openwrt_version          # r38363（上游修订号，%C）
+. /etc/openwrt_release; echo "$DISTRIB_RELEASE"
+# Weekly 20261210 ad4ee5a
+. /etc/openwrt_release; echo "$DISTRIB_DESCRIPTION"
+# ZWRT Weekly 20261210 ad4ee5a r38363
+cat /usr/lib/os-release | grep PRETTY_NAME
+# PRETTY_NAME="ZWRT Weekly 20261210 ad4ee5a"
+```
+
+`DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，所以后面会跟上上游的修订号 `%C`
+（`REVISION`，由 `scripts/getver.sh` 从源码树算出）。`/etc/openwrt_version`
+只有这个修订号，不含版本串——上游模板里它就是 `%C`。
+
 ## 工作流结构
 
 三个 job 串行执行，各自独立超时：
@@ -396,6 +470,10 @@ bash scripts/apply-patches.sh zwrt
 
 # 2. 生成配置（EXTRA_PACKAGES / DEVICES_INPUT / BUILD_ALL_* 可选）
 export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
+# 固件版本号要用的两个变量。CI 里由工作流自动提供；
+# 本地直跑必须自己给，否则 gen-config.py 会报错退出。
+export ZWRT_SHA_SHORT=$(git -C zwrt rev-parse --short=12 HEAD)
+export BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
 python3 scripts/gen-config.py zwrt
 bash scripts/validate-config.sh zwrt
 

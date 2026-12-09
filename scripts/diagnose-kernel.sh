@@ -36,14 +36,50 @@ log() { echo "$*" | tee -a "$LOG"; }
 # 导致「日志不存在」这条兜底逻辑失效。
 kernel_related=1
 if [ -f "$LOG" ]; then
-  if ! grep -qE 'package/kernel/(linux|ubootenv)[^ ]* failed|target/linux[^ ]* failed|ERROR: .*kernel' "$LOG"; then
+  if ! grep -qE 'package/kernel/(linux|ubootenv)[^ ]* failed|ERROR: .*kernel' "$LOG"; then
     kernel_related=0
   fi
+fi
+
+# 镜像打包（target/linux install）失败是另一类问题：内核本身能编过，
+# 挂在 Image/Build 里的脚本上（例如固件头字段超长、镜像超尺寸）。
+# 这种情况重跑内核 compile 毫无意义，必须重跑 install 才能看到真实报错。
+image_related=0
+if [ -f "$LOG" ] && grep -qE 'make\[[0-9]+\] -C target/linux install' "$LOG"; then
+  image_related=1
 fi
 
 log ""
 log "===== 内核失败诊断（-j1 V=s）====="
 log "开始时间: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+
+if [ "$image_related" -eq 1 ]; then
+  log ""
+  log "----- 重跑 target/linux/install（镜像打包）-----"
+  timeout "$STEP_TIMEOUT" make target/linux/install V=s -j1 2>&1 \
+    | tee -a "$LOG" \
+    | tail -n 200
+  rc=${PIPESTATUS[0]}
+  log ""
+  if [ "$rc" -eq 0 ]; then
+    log "诊断结论：镜像打包重跑通过，可能是并行竞争或偶发问题，建议整体重跑一次"
+  elif [ "$rc" -eq 124 ]; then
+    log "::warning::target/linux/install 诊断超时（${STEP_TIMEOUT}s）"
+    log "诊断结论：超时未出结果，请查看上方输出"
+  else
+    log "::error::target/linux/install 重跑失败，退出码 $rc，真实错误见上方输出"
+    log "诊断结论：镜像打包可稳定复现失败，问题不在并行竞争或偶发因素"
+  fi
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "## 镜像打包失败诊断"
+      echo ""
+      echo "- 已用 \`make target/linux/install V=s -j1\` 重跑，退出码 $rc"
+      echo "- 完整输出见 build.log 的「镜像打包诊断」段落"
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+  exit 0
+fi
 
 if [ "$kernel_related" -eq 0 ]; then
   log "日志中未发现内核相关失败，跳过内核重编"
