@@ -3,8 +3,10 @@
 为 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 提供自动化构建与发布流水线的仓库。
 
 每周自动触发一次，也可手动运行：编译 ZTE **zx279133 / zx279132**（ARM64 Cortex-A53）家族
-全部机型的固件镜像，同时产出全量用户态软件包仓库与全量内核模块（kmod）仓库，
-并把三者一起发布到 GitHub Release。
+全部机型的固件镜像，并把镜像、软件包仓库与内核模块仓库一起发布。
+
+默认**只编镜像实际需要的**软件包与内核模块，不追求「全量」。全量编会在内核 7.3 上
+逐个撞到 ZWRT 上游的 FILES/DEPENDS 声明缺陷（详见[编译范围](#编译范围)）。
 
 ## 目录结构
 
@@ -17,10 +19,13 @@
 │   ├── resolve-commit.sh                 # 把 ZWRT 引用固化为提交哈希
 │   ├── prepare-tree.sh                   # 克隆外部软件包仓库、更新安装 feeds
 │   ├── aurora-default-theme.sh           # 把 Aurora 设为默认 LuCI 主题
-│   ├── gen-config.py                     # 扫描机型、生成 .config
+│   ├── apply-patches.sh                  # 应用 scripts/patches/ 下的上游修正补丁
+│   ├── patches/                          # 内核 7.3 与 luci 的上游修正补丁
+│   ├── gen-config.py                     # 扫描机型、生成 .config、清理孤立子选项
 │   ├── validate-config.sh                # 校验配置并执行 defconfig
-│   ├── download-sources.sh               # 预下载源码包
+│   ├── download-sources.sh               # 预下载源码包（失败时列出清单）
 │   ├── build.sh                          # make world
+│   ├── diagnose-kernel.sh                # 编译失败时单线程重跑内核以定位真实错误
 │   ├── collect-images.sh                 # 收集固件镜像
 │   ├── pack-packages.sh                  # 打包软件包与内核模块仓库
 │   ├── compose-release.sh                # 展平产物、生成校验和与说明
@@ -39,10 +44,12 @@
 | 方式 | 说明 |
 | :--- | :--- |
 | 定时 | 每周一次。UTC 周一 18:00，即**北京时间周二 02:00** |
-| 手动 | `workflow_dispatch`，可指定 ZWRT 引用、机型子集、是否编软件包、发布标签 |
+| 手动 | `workflow_dispatch`，可指定 ZWRT 引用、机型子集、编译范围、发布标签 |
 
 > 定时任务用 `0 18 * * 1`（按星期）而不是 `0 18 */7 * *`（按每月第几天）。
 > 后者会随月份重置，跨月时可能只隔 1 天或 3 天，并不是真正的 7 天周期。
+>
+> 工作流**不监听 push**：单次全量构建要一个多小时，每次提交都触发会白白消耗额度。
 
 ### 手动运行参数
 
@@ -50,10 +57,15 @@
 | :--- | :--- | :--- |
 | `ref` | `master` | 要构建的 ZWRT 分支 / 标签 / 提交 |
 | `devices` | 空 | 机型 slug，空格分隔；留空表示构建全部机型 |
-| `build_packages` | `true` | 是否同时编出全量软件包与内核模块仓库 |
+| `build_packages` | `false` | 额外编出全量用户态软件包仓库（`CONFIG_ALL`） |
+| `build_all_kmods` | `false` | 额外全量编出内核模块（`CONFIG_ALL_KMODS`） |
 | `release_tag` | 空 | 发布标签，留空则自动使用 `CI_<北京时间>` |
 
-## 提交哈希固化
+两个 `build_*` 开关**默认关闭**，只编镜像 `DEVICE_PACKAGES` 及其依赖。
+全量编会拉入 feeds 里上千个与光猫无关的包（rust、net-tools、softethervpn 等），
+既拖长构建，也会因工具链版本、缺依赖等原因大批失败。
+
+## 提交固化
 
 编译耗时数小时。若直接用分支名（默认 `master`）检出，期间上游推送新提交会导致：
 产物与记录的哈希对不上，同一条工作流两次运行也可能编出不同的代码。
@@ -65,6 +77,48 @@
 已是完整哈希时跳过网络查询。解析失败会直接终止工作流，而不是退回分支名。
 
 该哈希会显示在 Release 说明与 `ci-artifact` 分支的 `BUILD-INFO.md` 中。
+
+## 上游修正补丁
+
+`scripts/patches/` 下的补丁在检出源码后、生成配置前应用，由
+[scripts/apply-patches.sh](scripts/apply-patches.sh) 幂等处理：已应用则跳过，
+上游改动导致冲突则明确报错而非静默跳过。
+
+| 补丁 | 修正内容 |
+| :--- | :--- |
+| `fix-kernel-7.3-crc-paths.patch` | 内核 7.3 把 `lib/` 下代码移进 `crc/` 等子目录，kmod 的 FILES 仍指向旧路径 |
+| `fix-kernel-7.3-netfs-module.patch` | `netfs.ko` 的模块/内置判定与上游不一致，导致 kmod 空依赖 |
+| `fix-kernel-7.3-krb5-module.patch` | 内核 7.3 把 krb5 拆成独立模块，`kmod-fs-nfs-common-rpcsec` 缺依赖 |
+| `fix-luci-missing-buildpackage.patch` | 7 个 luci 包缺 `BuildPackage` 调用，编译阶段直接失败 |
+
+**跳过这一步会导致 `package/kernel/linux` 整体失败，所有机型镜像都产不出来**——
+一个 kmod 的路径错误就能拖垮整次构建。
+
+## 编译范围
+
+三层控制，逐层收窄：
+
+| 层级 | 决定因素 | 默认 |
+| :--- | :--- | :--- |
+| 机型 | `devices` 输入，留空为全部 14 款 | 全部 |
+| 用户态包 | 各机型 `DEVICE_PACKAGES` + `EXTRA_PACKAGES` 及其依赖 | 仅所需 |
+| 内核模块 | 上述包的 kmod 依赖 | 仅所需 |
+
+已知的上游缺陷（全量编 kmod 时才会撞到，不影响固件本身）：
+
+- `dma-buf`：`dma-shared-buffer.ko` 已并入 `dma-buf.o`（obj-y 内置）
+- `libie` / `libeth`：内核拆成 `libie_adminq` / `libie_fwlog` / `libeth_xdp`
+- `sound-core`：`snd-compress.ko` 因 `CONFIG_SOUND` 未开而不产出
+- `iio-bme680`、`phy-airoha-en8811h`、`ixgbe`：FILES/DEPENDS 不全
+
+### 孤立子选项清理
+
+`defconfig` 会把上游 `default y` 的子选项一并展开。例如 passwall 的 `Xray` 在
+aarch64 上默认开启、rclone 的 webui 也是，但本体包并未选中——这些 `_INCLUDE_`
+项不产出任何包，却会让配置审查误以为装了对应功能。
+
+[scripts/gen-config.py](scripts/gen-config.py) 的 `--prune` 会在 defconfig 之后
+关闭这类项，再跑一次 defconfig 确认不被覆盖，仍有残留则输出 warning。
 
 ## 支持的机型
 
@@ -88,6 +142,10 @@
 | Skyworth SK-D840N | `skyworth_sk-d840n` | `image/boards/community/` |
 | Skyworth SK-D849N CU | `skyworth_sk-d849n-cu` | `image/boards/community/` |
 | ZTE ZXHN G7715V5 | `zte_g7715v5` | `image/boards/community/` |
+
+其中两款**只有 initramfs、没有 sysupgrade 镜像**，属正常现象：
+`zte_g7615` 是 ZX279132 子目标；`zte_g7715v5` 的 profile 里 `IMAGES :=` 显式留空，
+SPI-NAND 分区待 SecBoot 验证。
 
 ## 额外软件包
 
@@ -119,17 +177,22 @@ Aurora 被设为默认 LuCI 主题，`luci-theme-bootstrap` 与 `luci-theme-desi
 
 产物有两条发布渠道：GitHub Release（固件 + 压缩包）与 `ci-artifact/<北京时间>` 分支（固件 + 原始 `.apk`）。
 
+以一次 14 机型全量构建为例：12 个 sysupgrade 镜像、14 个 initramfs、
+145 个 kmod 包、17 个 Target 包、177 个 feeds 包（base 138 / luci 29 / packages 10）。
+
 ### GitHub Release
 
-Release 中会包含：
+Release 中会包含（共 34 个文件）：
 
 | 文件 | 说明 |
 | :--- | :--- |
 | `*-squashfs-sysupgrade.bin` | 各机型固件镜像 |
 | `*-initramfs.itb` | 各机型内存引导镜像 |
+| `immortalwrt-zte-zx279133.manifest` | 镜像内已安装软件包清单 |
 | `profiles.json` | 机型元数据 |
-| `zwrt-packages-aarch64_cortex-a53-<日期>.tar.gz` | 全量用户态软件包仓库 |
-| `zwrt-kmods-<内核版本>-aarch64_cortex-a53-<日期>.tar.gz` | 全量内核模块仓库 |
+| `config.buildinfo` / `feeds.buildinfo` / `version.buildinfo` | 配置、feeds 与版本信息 |
+| `zwrt-packages-aarch64_cortex-a53-<日期>.tar.gz` | 用户态软件包仓库 |
+| `zwrt-kmods-<内核版本>-aarch64_cortex-a53-<日期>.tar.gz` | 内核模块仓库 |
 | `sha256sums.txt` | 上述产物的校验和 |
 
 压缩包内部结构与 OpenWrt 软件源保持一致：
@@ -147,8 +210,8 @@ zwrt-kmods-*.tar.gz
 
 ### ci-artifact 分支
 
-每次构建会把固件、全量 kmod 与全量 Target 软件包推送到一个新分支，
-分支名为 `ci-artifact/<北京时间>`，时间格式 `YYYYMMDD-HHmmss`（如 `ci-artifact/20261207-012000`）。
+每次构建会把固件、kmod 与 Target 软件包推送到一个新分支，
+分支名为 `ci-artifact/<北京时间>`，时间格式 `YYYYMMDD-HHmmss`（如 `ci-artifact/20261209-092508`）。
 
 分支目录**完全对齐 immortalwrt 官方软件仓库**的 `targets/` 布局，可直接作为 feeds 源：
 
@@ -156,7 +219,9 @@ zwrt-kmods-*.tar.gz
 targets/zte/zx279133/
 ├── immortalwrt-zte-zx279133-<机型>-squashfs-sysupgrade.bin
 ├── immortalwrt-zte-zx279133-<机型>-initramfs.itb
+├── immortalwrt-zte-zx279133.manifest
 ├── profiles.json
+├── config.buildinfo / feeds.buildinfo / version.buildinfo
 ├── packages/                                     Target 软件包
 │   ├── *.apk
 │   ├── packages.adb
@@ -174,13 +239,15 @@ targets/zte/zx279133/
 | `packages.adb` | apk 原生二进制索引 | 固件里的 apk 直接消费 |
 | `index.json` | `{version, architecture, packages:{名: 版本}}` | 自建包服务器快速检索 |
 
-`index.json` 由 ZWRT 自带的 `scripts/make-index-json.py` 从 `packages.adb` 派生，
+`index.json` 由 ZWRT 源码树里的 `scripts/make-index-json.py`（**不在本仓库**）
+从 `packages.adb` 派生，
 与 immortalwrt 官方仓库格式一致（version 2，包名已剥离 ABI 版本后缀）。
 它**只放在各包目录下，不放在分支根目录** —— 该格式单文件只描述单一架构与单一索引，
 而 kmod 还绑定 vermagic，合并成一份会丢失这个关键维度。
 
-`kmods/` 子目录名由内核版本、发布号与 vermagic 三段拼成（如 `7.3.7-1-a1b2c3d4e5f6a7b8`），
-与官方一致 —— kmod 只能安装到 vermagic 完全相同的内核上，三段缺一不可。
+`kmods/` 子目录名由内核版本、发布号与 vermagic 三段拼成
+（如 `7.3.7-1-399581f02c0407e9a55f9b1d6ca3705b`），与官方一致 ——
+kmod 只能安装到 vermagic 完全相同的内核上，三段缺一不可。
 
 分支根目录另有 `sha256sums.txt` 与 `BUILD-INFO.md`（记录 ZWRT 引用、内核版本、各目录文件数）。
 
@@ -193,10 +260,31 @@ targets/zte/zx279133/
 
 | 项目 | 格式 | 示例 |
 | :--- | :--- | :--- |
-| 标签 | `CI_<YYYMMDD_HHmmss>` | `CI_20261206_183852` |
-| 名称 | `CI <YYYMMDD_HHmmss>` | `CI 20261206_183852` |
+| 标签 | `CI_<YYYMMDD_HHmmss>` | `CI_20261209_092523` |
+| 名称 | `CI <YYYMMDD_HHmmss>` | `CI 20261209_092523` |
 
 手动指定 `release_tag` 时沿用该标签，名称仍按同一时刻的北京时间生成。
+
+## 工作流结构
+
+三个 job 串行执行，各自独立超时：
+
+| job | 超时 | 职责 |
+| :--- | ---: | :--- |
+| 构建镜像与软件包 | 350 分钟 | 检出、准备、配置、编译、打包、上传 artifact |
+| 发布 Release | 60 分钟 | 下载 artifact、展平、生成校验和、创建 Release |
+| 上传产物到分支 | 30 分钟 | 推送固件与原始 `.apk` 到 `ci-artifact` 分支并清理旧分支 |
+
+`build.sh` 用退出码区分三种结果，工作流据此决定是否继续：
+
+| 码 | 含义 | 工作流行为 |
+| :---: | :--- | :--- |
+| 0 | 完全成功 | 继续发布 |
+| 1 | 关键产物缺失（无镜像或无内核包） | 构建失败 |
+| 2 | 部分包失败，但镜像与内核已产出 | 继续发布，标记 warning |
+
+区分 1 与 2 是有意的：feeds 里相当一批包在较新工具链上本就编不过，与 ZTE 光猫无关；
+但内核或镜像缺失意味着产物不可用，必须让工作流红掉，而不是靠 warning 静默过去。
 
 ## 本地复现
 
@@ -215,7 +303,7 @@ bash scripts/prepare-tree.sh zwrt
 bash scripts/aurora-default-theme.sh zwrt
 bash scripts/apply-patches.sh zwrt
 
-# 2. 生成配置（EXTRA_PACKAGES / DEVICES_INPUT / BUILD_ALL_PACKAGES 可选）
+# 2. 生成配置（EXTRA_PACKAGES / DEVICES_INPUT / BUILD_ALL_* 可选）
 export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
 python3 scripts/gen-config.py zwrt
 bash scripts/validate-config.sh zwrt
@@ -229,10 +317,23 @@ bash scripts/collect-images.sh zwrt out/images
 bash scripts/pack-packages.sh zwrt dist
 ```
 
+### 本地特有的两个开关
+
+CI 用 GitHub 托管运行器，直连各上游正常；国内自建机需要这两项：
+
+| 变量 | 作用 |
+| :--- | :--- |
+| `RAW_GITHUB_PROXY` | 形如 `https://gh-proxy.com/`。`download-sources.sh` 只对声明了 `raw.githubusercontent.com` 源的失败包逐包经此重试 |
+| `CCACHE_DIR` | ccache 目录，如 `$HOME/.ccache-zwrt`。不设则每次全量重编 |
+
+`download-sources.sh` 失败不会中断构建，但**必须看它输出的失败清单**——
+缺失的包会拖到编译阶段才失败，届时日志里只有一行与真正原因相距很远的
+`missing dependencies`。
+
 ## 说明
 
 - 仓库只包含流水线编排与构建脚本，**不包含** ZWRT 源码本身；构建时从上游检出。
-- 编译在 GitHub 托管的 `ubuntu-latest` 运行器上完成，单次全量构建耗时数小时。
+- 编译在 GitHub 托管的 `ubuntu-24.04` 运行器上完成，14 机型全量构建实测约 1 小时 26 分。
 - 未在真机上验证过产物的可刷写性，使用前请自行确认机型与分区方案。
 
 ## 许可证
