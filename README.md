@@ -349,12 +349,19 @@ apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使
 固件里显示的版本是 `ZWRT Weekly <YYYYMMDD> <短哈希>`，例如：
 
 ```
-ZWRT Weekly 20261209 abc123def456
+ZWRT Weekly 20261210 ad4ee5a
 ```
 
 - 日期同样是**北京时间**，与发布标签同一天，跨日时不会出现「标签 12-10、版本 12-09」
-- 短哈希是 `resolve-commit.sh` 解析出的 ZWRT 提交（12 位），与 Release 说明里的一致
+- 短哈希取 `ZWRT_SHA_SHORT` 的前 7 位（git 标准的短哈希长度）
 - 取不到短哈希时 `gen-config.py` 直接报错退出，不会产出无标识的固件
+
+**整个版本串必须短于 32 字节。** `sr1010-mkfw.py` 的固件头 `H_VERSION`
+只有 32 字节，且 `put_str()` 在 `len >= 32` 时直接 `sys.exit`，不截断。
+超长会让 `target/linux install` 在打包 SR1010/SR1010 Max 镜像时失败，
+而顶层 make 只打一句 `ERROR: target/linux failed to build.`，真实原因被吞掉。
+最初用 12 位哈希拼出 33 字节就踩过这个坑，因此代码里固定截到 7 位，
+并在 `gen-config.py` 与 `validate-config.sh` 两处都做了长度校验。
 
 写入路径：`gen-config.py` 把该值写进 `.config` 的 `CONFIG_VERSION_NUMBER`，
 `include/version.mk` 的 `VERSION_SED_SCRIPT` 再把 `%V` 替换进 base-files 的

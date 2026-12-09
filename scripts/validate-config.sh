@@ -93,7 +93,16 @@ if ! grep -q '^CONFIG_VERSION_NUMBER="ZWRT Weekly [0-9]\{8\} [0-9a-f]\{7,40\}"$'
   echo "::error::CONFIG_VERSION_NUMBER 不是预期的 ZWRT Weekly <YYYYMMDD> <短哈希>，实际为 ${actual}"
   rc=1
 else
-  echo "固件版本: $(grep '^CONFIG_VERSION_NUMBER=' .config | sed 's/^CONFIG_VERSION_NUMBER=//')"
+  ver_line=$(grep '^CONFIG_VERSION_NUMBER=' .config | sed 's/^CONFIG_VERSION_NUMBER=//;s/^"//;s/"$//')
+  # sr1010-mkfw.py 的 H_VERSION 只有 32 字节且不截断，超长会让
+  # target/linux install 失败而看不到原因，这里提前拦住。
+  ver_len=$(printf '%s' "$ver_line" | wc -c)
+  if [ "$ver_len" -ge 32 ]; then
+    echo "::error::固件版本串 ${ver_len} 字节，超过 SR1010 固件头 32 字节 H_VERSION 字段可容纳的 31 字节"
+    rc=1
+  else
+    echo "固件版本: ${ver_line}（${ver_len} 字节）"
+  fi
 fi
 
 # 全机型 LuCI 语言包及其本体：i18n 包的 DEPENDS 是本体的包名，

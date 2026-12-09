@@ -154,8 +154,13 @@ def build_version() -> str | None:
     （见工作流的 TZ=Asia/Shanghai）。CI 里由工作流传入 BUILD_DATE，
     本地直跑时回退到当前北京时间。
 
-    短哈希取 ZWRT_SHA_SHORT（resolve-commit.sh 输出，12 位）。取不到时
-    直接报错而不是编个无标识的固件 —— 版本号的意义就是能对上具体提交。
+    短哈希取 ZWRT_SHA_SHORT 的前 7 位（git 标准的短哈希长度）。
+
+    ⚠ 整个字符串必须短于 32 字节：sr1010-mkfw.py 的固件头 H_VERSION 字段
+    只有 32 字节，且 put_str() 在 len(raw) >= size 时直接 sys.exit，
+    不会截断。超出会让 target/linux install 在打包 SR1010 镜像时失败，
+    而顶层 make 只打印一句 "ERROR: target/linux failed to build."，
+    真实原因被吞掉，极难定位（曾用 12 位哈希 + 日期拼出 33 字节踩过一次）。
     """
     build_date = os.environ.get("BUILD_DATE", "").strip()
     if not build_date:
@@ -172,7 +177,13 @@ def build_version() -> str | None:
               "本地直跑时需自行设置。", file=sys.stderr)
         return None
 
-    return f"ZWRT Weekly {build_date} {short}"
+    version = f"ZWRT Weekly {build_date} {short[:7]}"
+    # sr1010-mkfw.py 的 H_VERSION 是 32 字节，put_str 要求 len < size
+    if len(version.encode("ascii")) >= 32:
+        print(f"错误：固件版本串 {version!r} 超过 31 字节，"
+              "无法写入 SR1010 固件头的 32 字节 H_VERSION 字段", file=sys.stderr)
+        return None
+    return version
 
 
 def main() -> int:
