@@ -144,8 +144,7 @@ jobs:
         run: bash repo/scripts/install-deps.sh
 
       # 不恢复源码包缓存：make prepare 只需要工具链与宿主机工具的源码
-      # （约 250 MB），而构建 job 保存的 zwrt/dl 实测接近 10 GiB。
-      # 为了省这点下载去恢复 10 GiB，反而更慢，也会占满缓存配额。
+      # （约 250 MB），而构建 job 曾保存的 zwrt/dl 接近 10 GiB，恢复它反而更慢。
       - name: 准备源码树（feeds 与 Aurora 主题）
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/prepare-tree.sh zwrt
@@ -295,8 +294,15 @@ jobs:
       - name: 安装宿主编译依赖
         run: bash repo/scripts/install-deps.sh
 
-      - name: 缓存下载的源码包
-        uses: actions/cache@v6
+      # 只恢复、不保存。zwrt/dl 在完整构建后实测接近 10 GiB，而公开仓库的
+      # Actions 缓存配额只有 10 GB —— 保存它会把 190 MiB 的 SDK 缓存挤出去，
+      # 而 SDK 缓存才是真正省时间的那一份。
+      #
+      # 运行器在境外，源码包直连下载约 1.2 GB，比维护这份缓存划算。
+      # 保留 restore 是为了将来若手工放入一份精简的 dl 缓存能直接命中；
+      # 平时它就是一次快速 miss。
+      - name: 恢复下载的源码包缓存
+        uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: zwrt/dl
