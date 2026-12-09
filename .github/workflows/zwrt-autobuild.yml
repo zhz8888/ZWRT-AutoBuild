@@ -82,7 +82,7 @@ jobs:
   # -------------------------------------------------------------------------
   # 先构建 SDK 的工具链与宿主机工具，把 staging_dir 缓存起来。
   # 镜像构建 job 会解压这份缓存并注入工具链 stamp，跳过工具链重编。
-  # 缓存键只取工具链/宿主工具/目标核心文件的哈希，不随每次 ZWRT 提交失效。
+  # 缓存键只取工具链/宿主工具/目标与补丁的哈希，不随每次 ZWRT 提交失效。
   # -------------------------------------------------------------------------
   build-sdk:
     name: 构建 SDK 工具链
@@ -110,19 +110,25 @@ jobs:
           path: zwrt
           fetch-depth: 1
 
-      # 工具链、宿主工具、include 与目标核心文件决定 SDK 缓存是否可复用。
-      # 不把整个 ZWRT 提交放进 key，否则每周上游一有提交缓存就必然失效。
+      # 工具链、宿主工具、include、内核头文件来源与本仓库补丁共同决定 SDK
+      # 缓存是否可复用。不把整个 ZWRT 提交放进 key，否则每周上游一有提交
+      # 缓存就必然失效。
+      #
+      # 本地补丁必须计入：scripts/patches 会改内核 7.3 的模块路径，若缓存里的
+      # 工具链与当前补丁不匹配，内核头文件可能与源码不一致。内核版本文件
+      # （kernel-*）与头文件补丁（patches-*）同理。
       - name: 计算 SDK 缓存键
         id: sdk-key
         run: |
           tool_hash=$(find zwrt/toolchain zwrt/tools zwrt/include -type f -print0 \
             | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
-          target_hash=$(sha256sum \
-            zwrt/target/linux/zte/Makefile \
-            zwrt/target/linux/zte/target.mk \
-            zwrt/target/linux/zte/zx279133/target.mk 2>/dev/null \
-            | sha256sum | cut -d' ' -f1)
-          key="sdk-zwrt-v1-${RUNNER_OS}-${RUNNER_ARCH}-aarch64_cortex-a53-${tool_hash:0:24}-${target_hash:0:8}"
+          target_hash=$( { \
+              find zwrt/target/linux/zte -type f -print0; \
+              find zwrt/target/linux/generic -maxdepth 1 -type f -name 'kernel-*' -print0; \
+              find zwrt/target/linux/generic -type f -path '*/patches-*/*' -print0; \
+              find repo/scripts/patches -type f -print0; \
+            } 2>/dev/null | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)
+          key="sdk-zwrt-v2-${RUNNER_OS}-${RUNNER_ARCH}-aarch64_cortex-a53-${tool_hash:0:24}-${target_hash:0:12}"
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "SDK 缓存键：$key"
 
@@ -141,27 +147,16 @@ jobs:
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/install-deps.sh
 
-      # 只恢复、不保存：SDK job 会把工具链/内核源码下载进 zwrt/dl，
-      # 这个目录实测接近 10 GiB，再保存一份会挤掉 189 MiB 的 SDK 缓存。
-      - name: 恢复下载的源码包缓存
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v6
-        continue-on-error: true
-        with:
-          path: zwrt/dl
-          key: dl-sdk-zwrt-${{ github.run_id }}
-          restore-keys: |
-            dl-zwrt-
-            dl-
-
+      # 不恢复源码包缓存：make prepare 只需要工具链与宿主机工具的源码
+      # （约 250 MB），而构建 job 保存的 zwrt/dl 实测接近 10 GiB。
+      # 为了省这点下载去恢复 10 GiB，反而更慢，也会占满缓存配额。
       - name: 准备源码树（feeds 与 Aurora 主题）
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/prepare-tree.sh zwrt
 
-      - name: 设置 Aurora 为默认 LuCI 主题
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: bash repo/scripts/aurora-default-theme.sh zwrt
-
+      # 补丁要在这里应用：validate-config.sh 会校验 luci 主题等包是否被
+      # defconfig 裁剪，而 luci 的 BuildPackage 补丁缺失时这些包根本不存在。
+      # Aurora 默认主题只写 files/ 覆盖层，与工具链无关，留到镜像 job 再做。
       - name: 应用上游修正补丁
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/apply-patches.sh zwrt
@@ -194,6 +189,7 @@ jobs:
           ls -lh sdk-cache/sdk-staging.tar.gz
 
       - name: 上传 SDK 缓存产物
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: sdk
@@ -201,6 +197,25 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+
+      - name: 写入任务摘要
+        if: always()
+        run: |
+          {
+            echo "### SDK 工具链"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| :--- | :--- |"
+            echo "| 缓存键 | \`${{ steps.sdk-key.outputs.key }}\` |"
+            echo "| 缓存命中 | \`${{ steps.sdk-cache.outputs.cache-hit == 'true' && '是（跳过编译）' || '否（本次编译）' }}\` |"
+            echo "| ZWRT 提交 | \`${{ steps.resolve.outputs.sha }}\` |"
+            echo ""
+            if [ -f sdk-cache/sdk-staging.tar.gz ]; then
+              echo "缓存包：\`$(du -h sdk-cache/sdk-staging.tar.gz | cut -f1)\`"
+            else
+              echo "缓存包：本次命中缓存，未重新打包"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # -------------------------------------------------------------------------
   # 单次构建：同一份 .config 编出全部机型镜像 + 全量软件包仓库，
@@ -428,26 +443,45 @@ jobs:
           {
             echo "### ZWRT 构建结果"
             echo ""
-            echo "- ZWRT 引用：`${ZWRT_REF}`"
-            echo "- 机型：`${ZWRT_DEVICES:-?}`"
-            echo "- 内核版本：`${ZWRT_KVER:-?}`"
-            echo "- make world 退出码：`${{ steps.build.outputs.rc }}`"
+            echo "| 项目 | 值 |"
+            echo "| :--- | :--- |"
+            echo "| ZWRT 引用 | \`${ZWRT_REF}\` |"
+            echo "| ZWRT 提交 | \`${ZWRT_SHA:-unknown}\` |"
+            echo "| 机型数 | \`$(wc -w <<< "${ZWRT_DEVICES:-}")\` |"
+            echo "| 内核版本 | \`${ZWRT_KVER:-?}\` |"
+            echo "| vermagic | \`${ZWRT_VERMAGIC:-?}\` |"
+            echo "| make world 退出码 | \`${{ steps.build.outputs.rc }}\` |"
+            echo "| SDK 缓存 | \`${{ needs.build-sdk.outputs.sdk-key }}\` |"
             echo ""
-            echo "镜像："
+            echo "**固件镜像**（$(find out/images -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) 2>/dev/null | wc -l) 个）"
+            echo ""
             echo '```'
-            ls -lh "out/images" 2>/dev/null || echo "无产物"
+            find out/images -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | sort || echo "无产物"
             echo '```'
-            echo "软件包："
+            echo "**软件包**（target $(find dist/target -maxdepth 1 -name '*.apk' 2>/dev/null | wc -l) 个，"
+            echo "kmod $(find dist/kmods -name '*.apk' 2>/dev/null | wc -l) 个）"
+            echo ""
             echo '```'
-            ls -lh "dist" 2>/dev/null || echo "无产物"
+            ls -lh dist/*.tar.gz 2>/dev/null | awk '{print $9, $5}' || echo "无产物"
             echo '```'
+            if [ -f dist/public-key.pem ]; then
+              echo "apk 签名公钥：\`$(openssl pkey -pubin -in dist/public-key.pem -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+
   # -------------------------------------------------------------------------
-  # 把镜像与两个软件包压缩包发布为 GitHub Release。
+  # 发布：把镜像与软件包发布为 GitHub Release，同时推送到 ci-artifact 分支。
+  #
+  # 两件事合并在同一个 job 里：它们都要下载同一批 artifact、读同一份
+  # build-meta.env，拆成两个 job 等于把相同的下载与准备重复一遍，
+  # 也让两边的摘要各写一半。合起来后一次性给出完整发布结果。
+  #
+  # 分支名与发布标签都用北京时间，不依赖运行器时区：
+  #   标签 CI_<YYYYMMDD_HHmmss>，分支 ci-artifact/<YYYYMMDD-HHmmss>
   # -------------------------------------------------------------------------
-  release:
-    name: 发布 Release
+  publish:
+    name: 发布 Release 与产物分支
     needs: [build]
     if: >-
       always() &&
@@ -475,103 +509,61 @@ jobs:
           name: packages
           path: assets/packages
 
-      # 内核版本与 ZWRT 提交哈希由 build job 写在 build-meta.env 里，
-      # 环境变量不跨 job 共享，需从这里读回供发布说明使用。
+      # 内核版本、vermagic 与 ZWRT 提交由 build job 写在 build-meta.env 里，
+      # 环境变量不跨 job 共享，需从这里读回供发布说明与分支目录使用。
       - name: 读取构建元数据
         run: |
           if [ -f assets/packages/build-meta.env ]; then
             cat assets/packages/build-meta.env >> "$GITHUB_ENV"
             cat assets/packages/build-meta.env
           else
-            echo "::warning::缺少 build-meta.env，发布说明中的提交哈希将显示为 unknown"
+            echo "::warning::缺少 build-meta.env，发布说明与分支目录名将显示为 unknown"
           fi
 
-      # 标签与名称都按北京时间生成：CI_<YYYMMDD_HHmmss> / CI <YYYMMDD_HHmmss>。
-      # 手动指定 release_tag 时沿用该标签，名称仍按同一时刻的北京时间生成。
-      - name: 计算北京时间标签与发布名称
+      # 标签与名称都按北京时间生成。手动指定 release_tag 时沿用该标签，
+      # 名称仍按同一时刻的北京时间生成。
+      - name: 计算北京时间标签、名称与分支名
         id: stamp
         run: |
           BJ_TIME="$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)"
           TAG="${{ github.event.inputs.release_tag }}"
-          if [ -z "$TAG" ]; then
-            TAG="CI_${BJ_TIME}"
-          fi
-          NAME="CI ${BJ_TIME}"
+          [ -n "$TAG" ] || TAG="CI_${BJ_TIME}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "name=CI ${BJ_TIME}" >> "$GITHUB_OUTPUT"
+          echo "branch=ci-artifact/$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
           echo "北京时间：$BJ_TIME"
           echo "标签：$TAG"
-          echo "名称：$NAME"
+          echo "分支：ci-artifact/$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)"
 
+      # 发布用 assets/：compose-release.sh 会把文件展平到根目录并生成校验和，
+      # 因此必须先复制一份，不能直接对下面分支步骤要用的目录动手。
       - name: 整理发布产物并生成校验和
         id: compose
         run: |
-          bash repo/scripts/compose-release.sh assets \
+          rm -rf release-assets
+          cp -a assets release-assets
+          bash repo/scripts/compose-release.sh release-assets \
             "${{ steps.stamp.outputs.tag }}" \
             "${{ steps.stamp.outputs.name }}"
 
       - name: 创建或替换 GitHub Release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          bash repo/scripts/publish-release.sh assets \
+          bash repo/scripts/publish-release.sh release-assets \
             "${{ steps.stamp.outputs.tag }}" \
             "${{ steps.stamp.outputs.name }}" \
             "${GITHUB_REPOSITORY}"
 
-  # -------------------------------------------------------------------------
-  # 把固件镜像、全量 kmod 与全量 Target 软件包推送到 ci-artifact/<北京时间> 分支。
-  # 分支名中的时间是北京时间，格式 YYYYMMDD-HHmmss。
-  # -------------------------------------------------------------------------
-  artifact-branch:
-    name: 上传产物到分支
-    needs: [build]
-    if: >-
-      always() &&
-      needs.build.result == 'success' &&
-      !cancelled()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: 检出本仓库
-        uses: actions/checkout@v7
-        with:
-          path: repo
-          fetch-depth: 1
-
-      - name: 下载镜像产物
-        uses: actions/download-artifact@v8
-        with:
-          name: images
-          path: assets/images
-
-      - name: 下载软件包产物
-        uses: actions/download-artifact@v8
-        with:
-          name: packages
-          path: assets/packages
-
-      # 分支名与展示时间都按北京时间生成，不依赖运行器时区。
-      - name: 计算北京时间分支名
-        id: stamp
-        run: |
-          BJ_TIME="$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)"
-          BRANCH="ci-artifact/${BJ_TIME}"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
-          echo "北京时间：$BJ_TIME"
-          echo "分支：$BRANCH"
-
-      # 把下载下来的产物整理成 publish-branch.sh 期望的布局：
-      #   images/  kmods/  target/
+      # 把产物整理成 publish-branch.sh 期望的布局：images/ kmods/ target/
+      # Release 用的是 release-assets 副本，这里动的是 assets 原件，
+      # 所以即使 Release 创建失败，产物分支仍然可以正常发布。
       - name: 整理产物目录
+        if: always()
         run: |
-          # 内核版本 / 发布号 / vermagic 由 build job 写在 build-meta.env 里，
-          # 环境变量不跨 job 共享，需从这里读回供分支脚本使用。
-          if [ -f assets/packages/build-meta.env ]; then
-            cat assets/packages/build-meta.env >> "$GITHUB_ENV"
-            cat assets/packages/build-meta.env
-          else
-            echo "::error::缺少 build-meta.env，无法确定 kmods 目录名"
+          if [ -z "${ZWRT_KVER:-}" ] || [ -z "${ZWRT_KREL:-}" ] || [ -z "${ZWRT_VERMAGIC:-}" ]; then
+            echo "::error::缺少内核版本、发布号或 vermagic，无法确定 kmods 目录名"
             exit 1
           fi
           mkdir -p staging
@@ -581,23 +573,20 @@ jobs:
           else
             echo "::warning::产物中缺少 public-key.pem，分支将不包含 apk 公钥"
           fi
-          if [ -d assets/packages/kmods ]; then
-            mv assets/packages/kmods staging/kmods
-          else
-            echo "::error::产物中缺少 kmods 目录"
-            exit 1
-          fi
-          if [ -d assets/packages/target ]; then
-            mv assets/packages/target staging/target
-          else
-            echo "::error::产物中缺少 target 目录"
-            exit 1
-          fi
+          for d in kmods target; do
+            if [ -d "assets/packages/$d" ]; then
+              mv "assets/packages/$d" "staging/$d"
+            else
+              echo "::error::产物中缺少 $d 目录"
+              exit 1
+            fi
+          done
           echo "镜像 $(find staging/images -type f | wc -l) 个"
           echo "kmod $(find staging/kmods -type f | wc -l) 个"
           echo "target $(find staging/target -type f | wc -l) 个"
 
       - name: 推送到 ci-artifact 分支
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -607,6 +596,8 @@ jobs:
 
       # 每次构建都新建分支，仓库体积会持续增长，只保留最近 4 个。
       - name: 清理历史产物分支
+        if: always()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -616,8 +607,28 @@ jobs:
         if: always()
         run: |
           {
-            echo "### 产物分支"
+            echo "### 发布结果"
             echo ""
-            echo "- 分支：`${{ steps.stamp.outputs.branch }}`"
+            echo "| 项目 | 值 |"
+            echo "| :--- | :--- |"
+            echo "| Release 标签 | \`${{ steps.stamp.outputs.tag }}\` |"
+            echo "| 产物分支 | \`${{ steps.stamp.outputs.branch }}\` |"
+            echo "| ZWRT 提交 | \`${ZWRT_SHA:-unknown}\` |"
+            echo "| kmods 目录 | \`${ZWRT_KVER:-unknown}-${ZWRT_KREL:-unknown}-${ZWRT_VERMAGIC:-unknown}\` |"
             echo ""
+            echo "**Release 附件**（$(find release-assets -maxdepth 1 -type f ! -name README.md 2>/dev/null | wc -l) 个）"
+            echo ""
+            echo '```'
+            find release-assets -maxdepth 1 -type f ! -name README.md -printf '%f\n' 2>/dev/null | sort || echo "无附件"
+            echo '```'
+            echo "**分支内容**"
+            echo ""
+            echo '```'
+            for d in images kmods target; do
+              [ -d "staging/$d" ] && printf '%-8s %s 个文件\n' "$d" "$(find "staging/$d" -type f | wc -l)"
+            done
+            echo '```'
+            if [ -f release-assets/sha256sums.txt ]; then
+              echo "校验和：\`sha256sums.txt\`（$(wc -l < release-assets/sha256sums.txt) 项）"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
