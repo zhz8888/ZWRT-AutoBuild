@@ -171,16 +171,18 @@ jobs:
         run: bash repo/scripts/validate-config.sh zwrt
 
       # 只编工具链与宿主机工具，不要用 make prepare：
-      # prepare = .config + tools/stamp-compile + toolchain/stamp-compile + buildinfo，
-      # 而 buildinfo 里的 diffconfig 会触发 target/compile，把整个内核也编一遍。
-      # 实测 SDK job 因此多花了约 10 分钟编内核，build job 又重编一次。
-      # 直接依赖这两个 stamp，内核留给 build job。
+      # prepare = .config + tools + toolchain + buildinfo，而 buildinfo 里的
+      # diffconfig 会经 BIN_DIR 触发 target/compile，把整个内核也编一遍。
+      # 实测 SDK job 因此多花约 10 分钟编内核，build job 又重编一次。
+      #
+      # 目标名是 <目录>/compile，不是 tools/stamp-compile —— 后者只是 Makefile
+      # 里的变量名（$(curdir)/stamp-compile），传给 make 会报「build failed」。
       - name: 编译工具链与宿主机工具
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
           cd zwrt
           make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" \
-            tools/stamp-compile toolchain/stamp-compile
+            tools/compile toolchain/compile
 
       - name: 打包 SDK 工具链缓存
         if: steps.sdk-cache.outputs.cache-hit != 'true'
