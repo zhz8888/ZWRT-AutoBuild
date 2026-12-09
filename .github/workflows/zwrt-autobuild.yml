@@ -24,6 +24,13 @@ name: ZWRT 自动构建
 #   luci-theme-aurora（并设为默认 LuCI 主题）、luci-app-aurora-config
 # luci-theme-bootstrap 与 luci-theme-design 保持安装可切换。
 #
+# 另外由 scripts/gen-config.py 固定追加两组 LuCI 包：
+#   * 全机型：luci-app-{diskman,ramfree,upnp} 及各自 zh-cn 语言包，
+#     外加 miniupnpd-nftables（与 firewall4 的 nftables 体系一致）
+#   * 仅带 USB 接口的 12 台机型：luci-app-{cifs-mount,samba4} 及语言包。
+#     这些包用 CONFIG_PACKAGE_*=m 只编译不进全局 rootfs，再通过
+#     CONFIG_TARGET_DEVICE_PACKAGES_* 按机型 apk add，避免污染无 USB 机型。
+#
 # 较长的构建逻辑都放在项目根目录 scripts/ 下的独立脚本中，本文件只负责编排。
 # 发布标签与名称均使用北京时间：CI_<YYYMMDD_HHmmss> / CI <YYYMMDD_HHmmss>。
 # ---------------------------------------------------------------------------

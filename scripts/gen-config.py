@@ -32,6 +32,97 @@ import pathlib
 import re
 import sys
 
+# ---------------------------------------------------------------------------
+# 所有机型都装的 LuCI 中文语言包。
+#
+# 只放纯用户态、且本体是「光猫上也用得着」的应用。四个都不碰内核：
+#   diskman  磁盘/分区管理，配合 USB 存储与内置 flash 都有用
+#   ramfree  查看与释放内存
+#   upnp     UPnP IGD / NAT-PMP 端口映射
+#   ttyd     Web 终端（luci-app-ttyd 依赖 ttyd 二进制，纯用户态）
+# ---------------------------------------------------------------------------
+GLOBAL_LUCI_I18N = [
+    "luci-i18n-diskman-zh-cn",
+    "luci-i18n-ramfree-zh-cn",
+    "luci-i18n-upnp-zh-cn",
+    "luci-i18n-ttyd-zh-cn",
+]
+
+# 上面四个语言包的本体。i18n 包的 DEPENDS 是 $(PKG_NAME)（见 luci.mk 的
+# LuciTranslation），本体没选中时 kconfig 会把 i18n 裁成 m/n，镜像打包时
+# 报缺依赖。所以必须成对选中。
+#
+# miniupnpd-nftables 是 luci-app-upnp 的依赖：luci-app-upnp 依赖虚拟名
+# miniupnpd，而 feeds 里 miniupnpd-iptables 与 miniupnpd-nftables 都
+# PROVIDES:=miniupnpd。本仓库只用 nftables 的 firewall4（见下方防火墙段），
+# 必须显式选 nftables 版，否则会选到 iptables 版并与 firewall4 冲突。
+#
+# ttyd 是 luci-app-ttyd 的依赖（LUCI_DEPENDS:=+luci-base +ttyd）。ttyd 自身
+# 依赖 libwebsockets-full，它与 libwebsockets-openssl 互斥；本仓库没有选中
+# 会引入 openssl 变体的包（只有 mosquitto 的 MOSQUITTO_LWS 会，默认关），
+# 因此不冲突。
+GLOBAL_LUCI_APPS = [
+    "luci-app-diskman",
+    "luci-app-ramfree",
+    "luci-app-upnp",
+    "luci-app-ttyd",
+    "ttyd",
+    "miniupnpd-nftables",
+]
+
+# ---------------------------------------------------------------------------
+# 只在带 USB 接口的机型上装。
+#
+# 为什么不能简单用 CONFIG_PACKAGE_*=y：=y 的包会被装进所有机型共用的
+# root.orig-<board>（见 include/rootfs.mk 的 TARGET_DIR_ORIG），每台设备的
+# rootfs 都是从它复制出来的，无法按机型区分。按机型追加只能走两条路：
+#   1. 包用 =m（只编译出 .apk，不进全局 rootfs）
+#   2. 机型上写 CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_<slug>
+#      （include/image.mk 的 DEVICE_EXTRA_PACKAGES，需 TARGET_PER_DEVICE_ROOTFS）
+# 镜像打包时 target-dir-% 规则会从本地包仓库 apk add 这些包。
+# ---------------------------------------------------------------------------
+USB_LUCI_PACKAGES = [
+    "luci-app-cifs-mount",
+    "luci-i18n-cifs-mount-zh-cn",
+    "luci-app-samba4",
+    "luci-i18n-samba4-zh-cn",
+]
+
+# 确实带 USB 接口的机型。判定依据是各机型的 DTS（target/linux/zte/files/
+# arch/arm64/boot/dts/zte/），逐个看过 &usb2/&usb3 的 status 与文件头注释：
+#
+#   star_sg350h          &usb2 okay，LED 绑 usb2_port1/usb3_port1
+#   cmdc_hx5-9salite     &usb2 okay（注释说明第二个口挂在 15008000）
+#   zte_f7005mv3         1x USB3 + 1x USB2，注释与 LED 均印证
+#   zte_g7615            Dual USB 3.0 xHCI，&usb2 okay
+#   zte_zxslc-sr1010     &usb3 okay，COMMON_PACKAGES 已含 kmod-usb-storage
+#   zte_zxslc-sr1010-max 继承 sr1010.dts，同上
+#   skyworth_sk-d840n    Dual USB 3.1 xHCI
+#   skyworth_sk-d849n    Dual xHCI
+#   zte_f7015uv3b        Dual xHCI
+#   zte_f7615uv3b        Dual xHCI
+#   zte_g7615av5         2x xHCI
+#   zte_g7615v2          Dual xHCI
+#
+# 不在名单里的三台及其依据：
+#   zte_f7005tv3  DTS 注释「Verified usb=0 on F7005TV3」，&usb2/&usb3 均 disabled
+#   zte_f7015tv3  DTS 注释「no external USB ports」，&usb2 是继承来的，无外置口
+#   zte_g7715v5   只 include zx279133.dtsi，没有任何 &usb 覆盖，默认 disabled
+USB_DEVICES = [
+    "star_sg350h",
+    "cmdc_hx5-9salite",
+    "zte_f7005mv3",
+    "zte_g7615",
+    "zte_zxslc-sr1010",
+    "zte_zxslc-sr1010-max",
+    "skyworth_sk-d840n",
+    "skyworth_sk-d849n",
+    "zte_f7015uv3b",
+    "zte_f7615uv3b",
+    "zte_g7615av5",
+    "zte_g7615v2",
+]
+
 
 def discover_devices(root: pathlib.Path) -> list[str]:
     """扫描镜像定义目录，收集全部机型 slug。"""
@@ -161,7 +252,40 @@ def main() -> int:
         "CONFIG_PACKAGE_luci-theme-design=y",
     ]
     lines += [f"CONFIG_PACKAGE_{p}=y" for p in extras]
+
+    # 全机型都装的三个语言包及其本体。
+    lines += [f"CONFIG_PACKAGE_{p}=y" for p in GLOBAL_LUCI_APPS]
+    lines += [f"CONFIG_PACKAGE_{p}=y" for p in GLOBAL_LUCI_I18N]
+
+    # USB 专属包用 =m：只编出 .apk 进本地包仓库，不进全局 root.orig-<board>。
+    # 真正装进哪台设备的镜像由下面的 CONFIG_TARGET_DEVICE_PACKAGES_* 决定。
+    lines += [f"CONFIG_PACKAGE_{p}=m" for p in USB_LUCI_PACKAGES]
+
+    # cifs-mount 依赖 kmod-fs-cifs，samba4-server 依赖若干 kmod，这些 kmod
+    # 必须编出来才能 apk add 进 USB 机型的镜像。=m 让它们只编译不安装，
+    # 是否进镜像同样由机型列表决定。
+    # kmod-fs-cifs 的依赖链（fs-smbfs-common、crypto-*、nls-*、dnsresolver 等
+    # 共十余个）由 kconfig 自动展开为 m，无需逐个列出。
+    lines += [
+        "CONFIG_PACKAGE_kmod-fs-cifs=m",
+        "CONFIG_PACKAGE_samba4-server=m",
+    ]
+
     lines += [f"CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_{d}=y" for d in devices]
+
+    # 只给 USB 机型追加 cifs-mount / samba4。这里写的是「附加包」字符串，
+    # include/image.mk 的 DEVICE_EXTRA_PACKAGES 会读它并在打包该机型
+    # rootfs 时 apk add。设备没被本次选中时不写，避免生成无主配置。
+    usb_selected = [d for d in devices if d in USB_DEVICES]
+    for d in usb_selected:
+        lines.append(
+            "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_%s=\"%s\""
+            % (d, " ".join(USB_LUCI_PACKAGES))
+        )
+
+    skipped = [d for d in USB_DEVICES if d not in devices]
+    if skipped:
+        print("未选中、跳过 USB 专属包: %s" % " ".join(skipped))
 
     (root / ".config").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

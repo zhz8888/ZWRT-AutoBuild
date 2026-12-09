@@ -74,4 +74,51 @@ if [ "$rc" -eq 0 ]; then
   fi
 fi
 
+# 全机型 LuCI 语言包及其本体：i18n 包的 DEPENDS 是本体的包名，
+# 本体被裁掉时 i18n 也装不进镜像，这里成对检查。
+for pkg in luci-i18n-diskman-zh-cn luci-i18n-ramfree-zh-cn \
+           luci-i18n-upnp-zh-cn luci-app-diskman luci-app-ramfree \
+           luci-app-upnp miniupnpd-nftables \
+           luci-i18n-ttyd-zh-cn luci-app-ttyd ttyd; do
+  if ! grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
+    echo "::error::CONFIG_PACKAGE_${pkg} 未选中（依赖不满足或被 defconfig 裁剪）"
+    rc=1
+  fi
+done
+
+# ttyd 依赖 libwebsockets-full，它与 libwebsockets-openssl 互斥。
+# 只有 mosquitto 的 MOSQUITTO_LWS 会引入 openssl 变体，确认它没被选中。
+if grep -qE '^CONFIG_PACKAGE_libwebsockets-openssl=[ym]$' .config; then
+  echo "::error::libwebsockets-openssl 与 ttyd 依赖的 libwebsockets-full 互斥"
+  rc=1
+fi
+
+# miniupnpd 有两个实现都 PROVIDES:=miniupnpd，必须只用 nftables 版：
+# iptables 版会拖入 iptables/libip4tc，与 firewall4 的 nftables 体系冲突。
+# 未选中时该行形如「# CONFIG_PACKAGE_xxx is not set」或根本不存在，
+# 只有 =y / =m 才算被选中。
+if grep -qE '^CONFIG_PACKAGE_miniupnpd-iptables=[ym]$' .config; then
+  echo "::error::miniupnpd-iptables 被选中，应只用 miniupnpd-nftables"
+  rc=1
+fi
+
+# USB 专属包必须是 m：=y 会被装进所有机型共用的 root.orig-<board>，
+# 连没有 USB 口的机型也会带上 cifs-mount/samba4。
+for pkg in luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn \
+           luci-app-samba4 luci-i18n-samba4-zh-cn; do
+  if ! grep -q "^CONFIG_PACKAGE_${pkg}=m$" .config; then
+    echo "::error::CONFIG_PACKAGE_${pkg} 不是 m；=y 会污染无 USB 机型的 rootfs"
+    rc=1
+  fi
+done
+
+# 按机型追加包：只有带 USB 的机型该有这一行，且内容非空。
+usb_extra=$(grep -c '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_.*=".*"' .config || true)
+if [ "${usb_extra:-0}" -eq 0 ]; then
+  echo "::error::没有任何机型被追加 USB 专属包，cifs-mount/samba4 不会进镜像"
+  rc=1
+else
+  echo "已为 ${usb_extra} 个 USB 机型追加专属包"
+fi
+
 exit ${rc}

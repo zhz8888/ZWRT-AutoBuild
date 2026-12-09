@@ -105,9 +105,63 @@
 
 | 层级 | 决定因素 | 默认 |
 | :--- | :--- | :--- |
-| 机型 | `devices` 输入，留空为全部 14 款 | 全部 |
+| 机型 | `devices` 输入，留空为全部 15 款 | 全部 |
 | 用户态包 | 各机型 `DEVICE_PACKAGES` + `EXTRA_PACKAGES` 及其依赖 | 仅所需 |
 | 内核模块 | 上述包的 kmod 依赖 | 仅所需 |
+
+### 固定追加的 LuCI 包
+
+所有机型都会装这四个中文语言包及其本体（`scripts/gen-config.py` 里的
+`GLOBAL_LUCI_APPS` / `GLOBAL_LUCI_I18N`）：
+
+| 语言包 | 本体 | 用途 |
+| :--- | :--- | :--- |
+| `luci-i18n-diskman-zh-cn` | `luci-app-diskman` | 磁盘/分区管理 |
+| `luci-i18n-ramfree-zh-cn` | `luci-app-ramfree` | 查看与释放内存 |
+| `luci-i18n-upnp-zh-cn` | `luci-app-upnp` | UPnP IGD / NAT-PMP 端口映射 |
+| `luci-i18n-ttyd-zh-cn` | `luci-app-ttyd` | Web 终端（ttyd 二进制） |
+
+`luci-app-upnp` 依赖虚拟名 `miniupnpd`，而 feeds 里 `miniupnpd-iptables` 与
+`miniupnpd-nftables` 都 `PROVIDES:=miniupnpd`。本仓库只用 nftables 的
+`firewall4`，因此显式选 `miniupnpd-nftables`——选 iptables 版会拖入
+`iptables`/`libip4tc` 并与 `firewall4` 冲突。
+
+`luci-app-ttyd` 依赖 `ttyd` 二进制（`LUCI_DEPENDS:=+luci-base +ttyd`），
+因此 `ttyd` 也列入 `GLOBAL_LUCI_APPS`。ttyd 依赖 `libwebsockets-full`，
+它与 `libwebsockets-openssl` 互斥；只有 `mosquitto` 的 `MOSQUITTO_LWS`
+会引入 openssl 变体且默认关闭，故不冲突，`validate-config.sh` 里有对应校验。
+
+### 仅 USB 机型追加的包
+
+下面四个包只装进带 USB 接口的机型，`scripts/gen-config.py` 的
+`USB_LUCI_PACKAGES` 即这份清单：
+
+| 包 | 说明 |
+| :--- | :--- |
+| `luci-app-cifs-mount` | SMB/CIFS 挂载（依赖 `kmod-fs-cifs`） |
+| `luci-i18n-cifs-mount-zh-cn` | 上者的中文语言包 |
+| `luci-app-samba4` | Samba 4 文件服务器（依赖 `samba4-server`） |
+| `luci-i18n-samba4-zh-cn` | 上者的中文语言包 |
+
+不带 USB 的机型一个都不装。机型清单见同文件的 `USB_DEVICES`（12 台），
+被排除的三台：`zte_f7005tv3`（DTS 注释 `usb=0`，控制器均 `disabled`）、
+`zte_f7015tv3`（`no external USB ports`）、
+`zte_g7715v5`（只 include `zx279133.dtsi`，无 `&usb` 覆盖）。
+
+实现上有两个不能省的细节：
+
+- 这些包用 `CONFIG_PACKAGE_*=m`，**不能用 `=y`**。`=y` 会装进所有机型共用的
+  `root.orig-<board>`（`include/rootfs.mk` 的 `TARGET_DIR_ORIG`），无 USB 的
+  机型也会带上。`=m` 只编出 `.apk`，是否进镜像由机型列表决定。
+- 装进镜像靠 `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_<slug>`，
+  即 `include/image.mk:561` 的 `DEVICE_EXTRA_PACKAGES`，需
+  `CONFIG_TARGET_PER_DEVICE_ROOTFS=y`（本仓库已开）。
+
+语言包不能单独存在：i18n 包的 `DEPENDS` 是它本体的包名（`luci.mk` 的
+`LuciTranslation`），所以 app 与 i18n 必须成对出现，四个包一起装。
+
+`kmod-fs-cifs`、`samba4-server` 同样用 `=m` 编出，否则打包该机型 rootfs 时
+`apk add` 找不到包。
 
 已知的上游缺陷（全量编 kmod 时才会撞到，不影响固件本身）：
 
@@ -129,7 +183,7 @@ aarch64 上默认开启、rclone 的 webui 也是，但本体包并未选中—�
 
 机型清单由 `scripts/gen-config.py` 从 ZWRT 源码树的
 `target/linux/zte/image/**/*.mk` 中扫描 `TARGET_DEVICES +=` 自动得出，
-**仓库新增机型时无需修改本仓库的任何文件**。当前共 14 款：
+**仓库新增机型时无需修改本仓库的任何文件**。当前共 15 款：
 
 | 机型型号 | 机型 slug | 定义位置 |
 | :--- | :--- | :--- |
@@ -163,6 +217,9 @@ SPI-NAND 分区待 SecBoot 验证。
 - `luci-app-aurora-config` —— 外部主题配置界面，[eamonxg/luci-app-aurora-config](https://github.com/eamonxg/luci-app-aurora-config)
 - `luci-app-lucky` —— Lucky 的 LuCI 管理界面，[gdy666/luci-app-lucky](https://github.com/gdy666/luci-app-lucky)
 - `lucky` —— Lucky 主程序（端口转发 / DDNS / 反代 / ACME），同一仓库提供
+
+另外有两组固定追加的 LuCI 包，见[编译范围](#固定追加的-luci-包)与
+[仅 USB 机型追加的包](#仅-usb-机型追加的包)。
 
 外部仓库由 [scripts/prepare-tree.sh](scripts/prepare-tree.sh) 克隆到 `package/external/`，
 包扫描器会递归发现其中的 Makefile，无需手动登记每个包。
