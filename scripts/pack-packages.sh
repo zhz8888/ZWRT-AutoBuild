@@ -88,6 +88,16 @@ fi
 APK_BIN="$ROOT/staging_dir/host/bin/apk"
 [ -x "$APK_BIN" ] || APK_BIN="$(command -v apk || true)"
 
+# 索引签名密钥。构建树在 CONFIG_SIGNED_PACKAGES=y（默认）时会生成
+# private-key.pem；CI 通过 APK_SIGN_KEY secret 预置稳定密钥，保证镜像与
+# 后续构建的软件包仓库使用同一把公钥，跨构建仍可互信。
+APK_SIGN_KEY="${APK_SIGN_KEY:-$ROOT/private-key.pem}"
+if [ -s "$APK_SIGN_KEY" ]; then
+  echo "apk 索引签名密钥: $APK_SIGN_KEY"
+else
+  echo "::warning::未找到 apk 索引签名密钥 $APK_SIGN_KEY，软件包索引将不签名"
+fi
+
 # 官方用 scripts/make-index-json.py 从 packages.adb 派生 index.json，这里复用同一脚本，
 # 保证格式与上游完全一致（version 2，包名已剥离 ABI 版本后缀）。
 INDEX_JSON_PY="$ROOT/scripts/make-index-json.py"
@@ -103,11 +113,22 @@ mkindex() {
     return 0
   fi
 
-  if ! ( cd "$dir" && "$APK_BIN" mkndx --allow-untrusted --output packages.adb ./*.apk ); then
-    echo "::warning::生成 packages.adb 失败: $dir"
-    return 0
+  local -a sign_args=()
+  if [ -s "$APK_SIGN_KEY" ]; then
+    sign_args=(--sign-key "$APK_SIGN_KEY")
   fi
-  echo "已生成索引: $dir/packages.adb"
+
+  if ! ( cd "$dir" && "$APK_BIN" mkndx --allow-untrusted \
+           ${sign_args[@]+"${sign_args[@]}"} \
+           --output packages.adb ./*.apk ); then
+    echo "::error::生成 packages.adb 失败: $dir"
+    return 1
+  fi
+  if [ ${#sign_args[@]} -gt 0 ]; then
+    echo "已生成索引（已签名）: $dir/packages.adb"
+  else
+    echo "已生成索引（未签名）: $dir/packages.adb"
+  fi
 
   # index.json 属于附加产物，生成失败不应影响 packages.adb 已就绪这一事实
   if [ ! -f "$INDEX_JSON_PY" ]; then
@@ -158,6 +179,13 @@ cp -a "$STAGE/kmods" "$DIST/kmods"
 mkdir -p "$DIST/target"
 cp -a "$STAGE/packages/$ARCH/target/." "$DIST/target/"
 
+# 公钥随产物一起发布：旧镜像没有内置这把公钥时，用户可手动放入
+# /etc/apk/keys/ 以信任本仓库。同一次构建的镜像已自动包含它。
+if [ -s "$ROOT/public-key.pem" ]; then
+  cp -a "$ROOT/public-key.pem" "$DIST/public-key.pem"
+  echo "已复制 apk 公钥: $DIST/public-key.pem"
+fi
+
 # 内核版本、发布号、vermagic 与 ZWRT 提交哈希需跨 job 传递
 # （环境变量不共享），写进产物目录随 artifact 一起上传，
 # 供 release 与分支发布步骤读取。
@@ -171,5 +199,9 @@ cp -a "$STAGE/packages/$ARCH/target/." "$DIST/target/"
   echo "ZWRT_REF_RESOLVED=${ZWRT_REF_RESOLVED:-unknown}"
 } > "$DIST/build-meta.env"
 
-( cd "$DIST" && sha256sum -- *.tar.gz > sha256sums.txt && cat sha256sums.txt )
+( cd "$DIST" && sha256sum -- *.tar.gz > sha256sums.txt )
+if [ -s "$DIST/public-key.pem" ]; then
+  ( cd "$DIST" && sha256sum public-key.pem >> sha256sums.txt )
+fi
+cat "$DIST/sha256sums.txt"
 ls -lh "$DIST"

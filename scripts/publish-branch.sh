@@ -58,6 +58,12 @@ cp -a "$SRC/target/." "$TARGET_DIR/packages/"
 find "$SRC/kmods" -type f \( -name '*.apk' -o -name 'packages.adb' -o -name 'index.json' \) \
   -exec cp -a {} "$TARGET_DIR/kmods/$KMOD_DIR/" \;
 
+# apk 公钥放在 targets/<目标>/<子目标>/ 下，与 packages/、kmods/ 并列。
+# 新镜像已内置同一把公钥；旧镜像需要手动复制到 /etc/apk/keys/。
+if [ -s "$SRC/public-key.pem" ]; then
+  cp -a "$SRC/public-key.pem" "$TARGET_DIR/"
+fi
+
 # 索引缺失不阻断发布，只告警：包仍可按文件名直接取用
 for d in "$TARGET_DIR/packages" "$TARGET_DIR/kmods/$KMOD_DIR"; do
   [ -f "$d/packages.adb" ] || echo "::warning::$d 缺少 packages.adb"
