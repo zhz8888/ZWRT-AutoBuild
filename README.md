@@ -182,7 +182,7 @@ Aurora 被设为默认 LuCI 主题，`luci-theme-bootstrap` 与 `luci-theme-desi
 
 ### GitHub Release
 
-Release 中会包含（共 34 个文件）：
+Release 中会包含（共 35 个文件）：
 
 | 文件 | 说明 |
 | :--- | :--- |
@@ -193,6 +193,7 @@ Release 中会包含（共 34 个文件）：
 | `config.buildinfo` / `feeds.buildinfo` / `version.buildinfo` | 配置、feeds 与版本信息 |
 | `zwrt-packages-aarch64_cortex-a53-<日期>.tar.gz` | 用户态软件包仓库 |
 | `zwrt-kmods-<内核版本>-aarch64_cortex-a53-<日期>.tar.gz` | 内核模块仓库 |
+| `public-key.pem` | apk 软件包索引签名公钥 |
 | `sha256sums.txt` | 上述产物的校验和 |
 
 压缩包内部结构与 OpenWrt 软件源保持一致：
@@ -222,6 +223,7 @@ targets/zte/zx279133/
 ├── immortalwrt-zte-zx279133.manifest
 ├── profiles.json
 ├── config.buildinfo / feeds.buildinfo / version.buildinfo
+├── public-key.pem                                apk 索引签名公钥
 ├── packages/                                     Target 软件包
 │   ├── *.apk
 │   ├── packages.adb
@@ -253,6 +255,21 @@ kmod 只能安装到 vermagic 完全相同的内核上，三段缺一不可。
 
 分支使用独立的 git 历史，不污染 `main`；同一分支名重复推送时强制覆盖。
 为控制仓库体积，**只保留最近 4 个** `ci-artifact` 分支，更早的会在每次构建后自动删除。
+
+### 软件包签名
+
+apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使用每次构建
+临时生成的密钥，而是从仓库 secret `APK_SIGN_KEY` 读取固定的 EC P-256 私钥，
+写入构建树根目录的 `private-key.pem`，并派生 `public-key.pem`：
+
+- 同一次构建的镜像会把公钥装进 `/etc/apk/keys/`，因此镜像可以直接信任本次构建的仓库；
+- `pack-packages.sh` 重新生成 target 与 kmods 的 `packages.adb` 时用同一把私钥签名；
+- Release 与 ci-artifact 分支都会附带 `public-key.pem`，旧镜像可把它复制到
+  `/etc/apk/keys/` 后信任新仓库；
+- 未配置 `APK_SIGN_KEY` 时工作流会在写入密钥步骤直接失败，避免静默产出未签名索引。
+
+密钥轮换：生成新密钥对后更新 `APK_SIGN_KEY` secret。旧镜像只信任旧公钥，
+需要手动把新的 `public-key.pem` 放入 `/etc/apk/keys/`；新构建的镜像会自动包含新公钥。
 
 ## 发布命名
 

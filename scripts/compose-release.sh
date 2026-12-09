@@ -22,7 +22,8 @@ echo "name=$NAME" >> "$OUTPUT"
 # 原始包，不进 Release，直接丢弃以免污染附件列表。
 find "$ASSETS" -mindepth 2 -type f \
   \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' \
-     -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \) \
+     -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \
+     -o -name 'public-key.pem' \) \
   -exec mv -n {} "$ASSETS/" \;
 find "$ASSETS" -mindepth 1 -type d -exec rm -rf {} + 2>/dev/null || true
 
@@ -34,7 +35,7 @@ fi
 
 # 只对需要校验的产物计算 sha256，元数据与说明文件不计入
 ( cd "$ASSETS" && find . -maxdepth 1 -type f \
-    \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' \) -print0 \
+    \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' -o -name 'public-key.pem' \) -print0 \
     | sort -z | xargs -0 -r sha256sum > sha256sums.txt )
 cat "$ASSETS/sha256sums.txt"
 
@@ -57,6 +58,7 @@ KVER="${ZWRT_KVER:-unknown}"
   echo "* \`*-squashfs-sysupgrade.bin\` / \`*-initramfs.itb\` —— 固件镜像，每台设备一套"
   echo "* \`zwrt-packages-*.tar.gz\` —— 全量 aarch64_cortex-a53 用户态软件包仓库"
   echo "* \`zwrt-kmods-*.tar.gz\` —— 与本次内核编译匹配的全量内核模块仓库"
+  echo "* \`public-key.pem\` —— apk 软件包索引签名公钥；旧镜像需放入 \`/etc/apk/keys/\` 才能信任本仓库"
   echo ""
   echo "默认 LuCI 主题为 Aurora，luci-theme-bootstrap 与 luci-theme-design 保持安装可切换。"
   echo ""

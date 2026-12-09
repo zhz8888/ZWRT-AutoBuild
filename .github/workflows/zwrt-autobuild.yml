@@ -111,6 +111,28 @@ jobs:
           path: zwrt
           fetch-depth: 1
 
+      # 用固定密钥签名 apk 软件包索引。private-key.pem 写入构建树根目录后，
+      # package/Makefile 发现它已存在，就不会再生成每次构建都不同的临时密钥；
+      # 同一次构建的镜像会把对应公钥装进 /etc/apk/keys，跨构建也能互信。
+      # 如暂时不需要签名，删除本步骤即可回退到「构建时临时生成密钥」的行为。
+      - name: 写入 apk 索引签名密钥
+        env:
+          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
+        run: |
+          if [ -z "$APK_SIGN_KEY" ]; then
+            echo "::error::未配置 APK_SIGN_KEY secret，无法签名软件包索引；如不需要签名请删除此步骤。"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$APK_SIGN_KEY" > zwrt/private-key.pem
+          if ! openssl ec -in zwrt/private-key.pem -noout -text >/dev/null 2>&1; then
+            echo "::error::APK_SIGN_KEY 不是有效的 EC 私钥（PEM）"
+            exit 1
+          fi
+          openssl ec -in zwrt/private-key.pem -pubout -out zwrt/public-key.pem
+          echo "apk 签名公钥 SHA-256："
+          openssl pkey -in zwrt/private-key.pem -pubout -outform DER | sha256sum
+
       - name: 释放运行器磁盘空间
         run: bash repo/scripts/free-disk.sh
 
@@ -377,6 +399,11 @@ jobs:
           fi
           mkdir -p staging
           mv assets/images staging/images
+          if [ -f assets/packages/public-key.pem ]; then
+            cp assets/packages/public-key.pem staging/
+          else
+            echo "::warning::产物中缺少 public-key.pem，分支将不包含 apk 公钥"
+          fi
           if [ -d assets/packages/kmods ]; then
             mv assets/packages/kmods staging/kmods
           else
