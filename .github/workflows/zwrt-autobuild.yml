@@ -170,11 +170,17 @@ jobs:
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/validate-config.sh zwrt
 
+      # 只编工具链与宿主机工具，不要用 make prepare：
+      # prepare = .config + tools/stamp-compile + toolchain/stamp-compile + buildinfo，
+      # 而 buildinfo 里的 diffconfig 会触发 target/compile，把整个内核也编一遍。
+      # 实测 SDK job 因此多花了约 10 分钟编内核，build job 又重编一次。
+      # 直接依赖这两个 stamp，内核留给 build job。
       - name: 编译工具链与宿主机工具
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
           cd zwrt
-          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" prepare
+          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" \
+            tools/stamp-compile toolchain/stamp-compile
 
       - name: 打包 SDK 工具链缓存
         if: steps.sdk-cache.outputs.cache-hit != 'true'
@@ -341,9 +347,16 @@ jobs:
         run: bash repo/scripts/validate-config.sh zwrt
 
       # SDK 缓存里只有 staging_dir/host 与 toolchain-*，没有主构建树的
-      # build_dir stamp。这里解压后补上工具链的 compile stamp，make 才会
-      # 跳过 ~30 分钟的工具链重编；宿主机工具仍按正常流程重编。
-      # stamp 用未来时间戳，避免 checkout 出来的源码 mtime 比 stamp 新。
+      # build_dir stamp。这里解压后补上工具链与宿主机工具的 compile stamp，
+      # make 才会跳过这两段重编（工具链约 30 分钟，宿主工具约 5–10 分钟）。
+      #
+      # 两类 stamp 的路径不同：
+      #   工具链  staging_dir/toolchain-*/stamp/.gcc_final_installed、.toolchain_compile
+      #   宿主工具 staging_dir/host/stamp/.tools_compile_<启用列表>（名字随配置变）
+      # 宿主机工具的 stamp 名带 tools_enabled 后缀，无法硬编码，用通配符匹配。
+      #
+      # 全部用未来时间戳：checkout 出来的源码 mtime 比缓存里的 stamp 新，
+      # 不刷新就会判定为「源码已改动」而重编。
       - name: 解压 SDK 工具链缓存并注入 stamp
         run: |
           sdk_tar=""
@@ -366,9 +379,24 @@ jobs:
               mkdir -p "$tc_dir/stamp" zwrt/tmp
               touch zwrt/tmp/.build
               touch "$tc_dir/stamp/.gcc_final_installed" "$tc_dir/stamp/.toolchain_compile"
+
+              # 宿主工具 stamp：命中则 tools/compile 整体跳过
+              host_stamp_dir="zwrt/staging_dir/host/stamp"
+              host_stamps=()
+              if [ -d "$host_stamp_dir" ]; then
+                mapfile -t host_stamps < <(find "$host_stamp_dir" -maxdepth 1 \
+                  -type f -name '.tools_compile*')
+              fi
+              if [ ${#host_stamps[@]} -gt 0 ]; then
+                echo "复用宿主工具缓存（${#host_stamps[@]} 个 stamp）"
+              else
+                echo "::warning::SDK 缓存中没有宿主工具 stamp，宿主工具将重编"
+              fi
+
               touch -d "2037-01-01 00:00:00" zwrt/tmp/.build \
-                "$tc_dir/stamp/.gcc_final_installed" "$tc_dir/stamp/.toolchain_compile"
-              echo "已注入 SDK 工具链 stamp，make world 将跳过工具链重编"
+                "$tc_dir/stamp/.gcc_final_installed" "$tc_dir/stamp/.toolchain_compile" \
+                ${host_stamps[@]+"${host_stamps[@]}"}
+              echo "已注入 SDK stamp，make world 将跳过工具链与宿主工具重编"
             fi
           fi
 
@@ -527,11 +555,15 @@ jobs:
 
       # 发布用 assets/：compose-release.sh 会把文件展平到根目录并生成校验和，
       # 因此必须先复制一份，不能直接对下面分支步骤要用的目录动手。
+      #
+      # 用硬链接副本（cp -al）而不是 cp -a：产物约 800 MB，整份复制白占磁盘
+      # 与时间。硬链接让两边指向同一份数据，compose 的 mv 只是移动目录项，
+      # 不会改动文件内容；publish-release.sh 也只读取。
       - name: 整理发布产物并生成校验和
         id: compose
         run: |
           rm -rf release-assets
-          cp -a assets release-assets
+          cp -al assets release-assets
           bash repo/scripts/compose-release.sh release-assets \
             "${{ steps.stamp.outputs.tag }}" \
             "${{ steps.stamp.outputs.name }}"
