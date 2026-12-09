@@ -76,8 +76,18 @@ fi
 
 # 固件版本号：形如 ZWRT Weekly <YYYYMMDD> <短哈希>。
 # 它是 CONFIG_VERSION_NUMBER 的值，经 include/version.mk 的 %V 替换写进
-# /etc/openwrt_release、/usr/lib/os-release 与 /etc/banner。defconfig 若
-# 把它丢掉，固件就会显示上游默认的 25.12-SNAPSHOT，且不会有任何报错。
+# /etc/openwrt_release、/usr/lib/os-release 与 /etc/banner。
+#
+# VERSION_NUMBER 位于 image-config.in 的 "if VERSIONOPT" 块内，VERSIONOPT
+# 又依赖 IMAGEOPT，两者默认都是 n。缺任一个 defconfig 都会把版本号丢掉，
+# 固件静默显示上游默认的 25.12-SNAPSHOT —— 所以三个都校验。
+for opt in IMAGEOPT VERSIONOPT; do
+  if ! grep -q "^CONFIG_${opt}=y$" .config; then
+    echo "::error::CONFIG_${opt} 未开启；版本号会被 defconfig 丢弃"
+    rc=1
+  fi
+done
+
 if ! grep -q '^CONFIG_VERSION_NUMBER="ZWRT Weekly [0-9]\{8\} [0-9a-f]\{7,40\}"$' .config; then
   actual=$(grep '^CONFIG_VERSION_NUMBER=' .config || echo "(未设置)")
   echo "::error::CONFIG_VERSION_NUMBER 不是预期的 ZWRT Weekly <YYYYMMDD> <短哈希>，实际为 ${actual}"

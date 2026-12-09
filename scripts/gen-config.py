@@ -233,8 +233,19 @@ def main() -> int:
         # 固件版本：ZWRT Weekly <YYYYMMDD> <短哈希>。
         # include/version.mk 会把它替换进 /etc/openwrt_release、
         # /usr/lib/os-release、/etc/openwrt_version 与 /etc/banner。
+        #
+        # VERSIONOPT 必须显式打开：VERSION_NUMBER 等符号写在
+        # package/base-files/image-config.in 的 "if VERSIONOPT" 块内，
+        # 而 VERSIONOPT 默认 n，且它自己又依赖 IMAGEOPT（默认也是 n，
+        # 见 scripts/package-metadata.pl 的 menuconfig IMAGEOPT）。
+        # 只设 CONFIG_VERSION_NUMBER 而不开这两个开关，defconfig 会认为
+        # 该符号不可见并把值丢掉，固件静默回落到上游默认的 25.12-SNAPSHOT。
+        # 两个都要开，缺一不可（已用 kconfig 实测）。
+        #
         # DISTRIB_DESCRIPTION 是 "%D %V %C"，因此这里只放 "ZWRT Weekly ..."，
         # 发行版名（%D，默认 ImmortalWrt）与修订号（%C）由上游另行拼接。
+        "CONFIG_IMAGEOPT=y",
+        "CONFIG_VERSIONOPT=y",
         f'CONFIG_VERSION_NUMBER="{version}"',
     ]
 

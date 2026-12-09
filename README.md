@@ -361,6 +361,20 @@ ZWRT Weekly 20261209 abc123def456
 `/etc/openwrt_release`、`/etc/openwrt_version`、`/usr/lib/os-release` 与
 `/etc/banner`。因此**不需要改 ZWRT 源码或加补丁**。
 
+有个必须同时开的开关：`VERSION_NUMBER` 位于 `package/base-files/image-config.in`
+的 `if VERSIONOPT` 块内，而 `VERSIONOPT` 又依赖 `IMAGEOPT`，两者默认都是 `n`
+（见 `scripts/package-metadata.pl`）。所以 `.config` 里要同时写：
+
+```
+CONFIG_IMAGEOPT=y
+CONFIG_VERSIONOPT=y
+CONFIG_VERSION_NUMBER="ZWRT Weekly 20261209 adc123def456"
+```
+
+少开任一个，`make defconfig` 都会认为该符号不可见、把值丢掉，固件静默
+回落到上游默认的 `25.12-SNAPSHOT`——不报错，只是版本号不对。
+`validate-config.sh` 对这三项都有校验。
+
 设备上查看：
 
 ```sh
