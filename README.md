@@ -33,7 +33,8 @@
 │   ├── publish-branch.sh                 # 推送产物到 ci-artifact 分支
 │   └── prune-branches.sh                 # 清理历史 ci-artifact 分支
 ├── docs/
-│   └── LOCAL-BUILD.md                    # 本地构建指南（验收标准与故障排查）
+│   ├── LOCAL-BUILD.md                    # 本地构建指南（验收标准与故障排查）
+│   └── OFFICIAL-FEED-COMPAT.md           # 官方源能装什么、不能装什么
 ├── .gitattributes                        # 锁定 LF 换行
 ├── LICENSE
 └── README.md
@@ -90,9 +91,13 @@
 | `fix-kernel-7.3-netfs-module.patch` | `netfs.ko` 的模块/内置判定与上游不一致，导致 kmod 空依赖 |
 | `fix-kernel-7.3-krb5-module.patch` | 内核 7.3 把 krb5 拆成独立模块，`kmod-fs-nfs-common-rpcsec` 缺依赖 |
 | `fix-luci-missing-buildpackage.patch` | 7 个 luci 包缺 `BuildPackage` 调用，编译阶段直接失败 |
+| `fix-distfeeds-target-feed-404.patch` | `distfeeds.list` 里的 target 源在官方站是 404，`apk update` 会整条失败；默认注释掉，只留通用 feed |
 
-**跳过这一步会导致 `package/kernel/linux` 整体失败，所有机型镜像都产不出来**——
+**跳过前 4 个会导致 `package/kernel/linux` 整体失败，所有机型镜像都产不出来**——
 一个 kmod 的路径错误就能拖垮整次构建。
+
+第 5 个补丁不影响编译，但决定设备装好之后能不能正常用 `apk`。详见
+[官方源可用范围](docs/OFFICIAL-FEED-COMPAT.md)。
 
 ## 编译范围
 
