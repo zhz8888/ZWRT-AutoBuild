@@ -342,14 +342,13 @@ bash scripts/collect-images.sh zwrt out/images
 bash scripts/pack-packages.sh zwrt dist
 ```
 
-### 本地特有的两个开关
+### 本地特有的开关
 
-CI 用 GitHub 托管运行器，直连各上游正常；国内自建机需要这两项：
+CI 用 GitHub 托管运行器，直连各上游正常；国内自建机需要这一项：
 
 | 变量 | 作用 |
 | :--- | :--- |
 | `RAW_GITHUB_PROXY` | 形如 `https://gh-proxy.com/`。`download-sources.sh` 只对声明了 `raw.githubusercontent.com` 源的失败包逐包经此重试 |
-| `CCACHE_DIR` | ccache 目录，如 `$HOME/.ccache-zwrt`。不设则每次全量重编 |
 
 `download-sources.sh` 失败不会中断构建，但**必须看它输出的失败清单**——
 缺失的包会拖到编译阶段才失败，届时日志里只有一行与真正原因相距很远的

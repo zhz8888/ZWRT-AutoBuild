@@ -30,7 +30,7 @@ sudo bash scripts/install-deps.sh
 ```
 
 该脚本安装 `device-tree-compiler`、`libncurses-dev`、`python3-pyelftools`、
-`squashfs-tools`、`upx-ucl`、`ccache` 等。缺任何一项都会在工具链阶段才报错，
+`squashfs-tools`、`upx-ucl` 等。缺任何一项都会在工具链阶段才报错，
 提前装好能省一轮排查。
 
 ### 网络
@@ -171,8 +171,6 @@ bash scripts/download-sources.sh zwrt
 ### 8. 编译
 
 ```bash
-export CCACHE_DIR=$HOME/.ccache-zwrt
-export CCACHE_MAXSIZE=20G
 bash scripts/build.sh zwrt build.log
 ```
 
@@ -309,7 +307,7 @@ make target/install V=s
 | 项目 | CI | 本地 |
 | :--- | :--- | :--- |
 | 磁盘准备 | `free-disk.sh` 删预装 SDK | 通常不需要 |
-| ccache | 用 actions/cache 跨次复用 | 靠 `~/.ccache-zwrt` |
+| 工具链 | 复用 SDK 缓存 | 首次全编，之后增量 |
 | 并行度 | 受运行器核数限制 | 可用 `nproc` 全开 |
 | 源码下载 | 直连正常 | 可能需要镜像 |
 | 日志 | 上传为 artifact | 落在本地，便于反复比对 |

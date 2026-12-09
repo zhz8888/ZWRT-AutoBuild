@@ -73,10 +73,6 @@ env:
   AURORA_CONFIG_REPO: https://github.com/eamonxg/luci-app-aurora-config.git
   # 多包仓库：同时提供 luci-app-lucky 与它依赖的 lucky 二进制包
   LUCKY_REPO: https://github.com/gdy666/luci-app-lucky.git
-  # ccache 目录与容量上限：必须放在 job 级，否则只有设了 env 的那一步能看到，
-  # 编译步骤拿不到就退化为不使用缓存。
-  CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: 3G
 
 jobs:
   # -------------------------------------------------------------------------
@@ -299,16 +295,6 @@ jobs:
       - name: 安装宿主编译依赖
         run: bash repo/scripts/install-deps.sh
 
-      - name: 缓存 ccache 编译缓存
-        uses: actions/cache@v6
-        continue-on-error: true
-        with:
-          path: .ccache
-          key: ccache-zwrt-${{ github.run_id }}
-          restore-keys: |
-            ccache-zwrt-
-            ccache-
-
       - name: 缓存下载的源码包
         uses: actions/cache@v6
         continue-on-error: true
@@ -320,8 +306,6 @@ jobs:
             dl-
 
       - name: 准备源码树（feeds 与 Aurora 主题）
-        env:
-          CCACHE_DIR: ${{ github.workspace }}/.ccache
         run: bash repo/scripts/prepare-tree.sh zwrt
 
       - name: 设置 Aurora 为默认 LuCI 主题
