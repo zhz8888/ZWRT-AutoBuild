@@ -74,13 +74,16 @@ if [ "$rc" -eq 0 ]; then
   fi
 fi
 
-# 固件版本号：形如 ZWRT Weekly <YYYYMMDD> <短哈希>。
-# 它是 CONFIG_VERSION_NUMBER 的值，经 include/version.mk 的 %V 替换写进
-# /etc/openwrt_release、/usr/lib/os-release 与 /etc/banner。
+# 固件版本：设备上显示 "ZWRT Weekly <YYYYMMDD> <短哈希>"。
+# 它由两个符号拼成（DISTRIB_DESCRIPTION 是 "%D %V %C"）：
+#   CONFIG_VERSION_DIST   = ZWRT
+#   CONFIG_VERSION_NUMBER = Weekly <YYYYMMDD> <短哈希>
+# 经 include/version.mk 的 %D/%V 替换写进 /etc/openwrt_release、
+# /usr/lib/os-release、/etc/openwrt_version 与 /etc/banner。
 #
-# VERSION_NUMBER 位于 image-config.in 的 "if VERSIONOPT" 块内，VERSIONOPT
-# 又依赖 IMAGEOPT，两者默认都是 n。缺任一个 defconfig 都会把版本号丢掉，
-# 固件静默显示上游默认的 25.12-SNAPSHOT —— 所以三个都校验。
+# 两者都位于 image-config.in 的 "if VERSIONOPT" 块内，VERSIONOPT
+# 又依赖 IMAGEOPT，两者默认都是 n。缺任一个 defconfig 都会把值丢掉，
+# 固件静默显示上游默认的 25.12-SNAPSHOT —— 所以都要校验。
 for opt in IMAGEOPT VERSIONOPT; do
   if ! grep -q "^CONFIG_${opt}=y$" .config; then
     echo "::error::CONFIG_${opt} 未开启；版本号会被 defconfig 丢弃"
@@ -88,20 +91,33 @@ for opt in IMAGEOPT VERSIONOPT; do
   fi
 done
 
-if ! grep -q '^CONFIG_VERSION_NUMBER="ZWRT Weekly [0-9]\{8\} [0-9a-f]\{7,40\}"$' .config; then
+if ! grep -q '^CONFIG_VERSION_NUMBER="Weekly [0-9]\{8\} [0-9a-f]\{7,40\}"$' .config; then
   actual=$(grep '^CONFIG_VERSION_NUMBER=' .config || echo "(未设置)")
-  echo "::error::CONFIG_VERSION_NUMBER 不是预期的 ZWRT Weekly <YYYYMMDD> <短哈希>，实际为 ${actual}"
+  echo "::error::CONFIG_VERSION_NUMBER 不是预期的 Weekly <YYYYMMDD> <短哈希>，实际为 ${actual}"
   rc=1
-else
-  ver_line=$(grep '^CONFIG_VERSION_NUMBER=' .config | sed 's/^CONFIG_VERSION_NUMBER=//;s/^"//;s/"$//')
-  # sr1010-mkfw.py 的 H_VERSION 只有 32 字节且不截断，超长会让
-  # target/linux install 失败而看不到原因，这里提前拦住。
-  ver_len=$(printf '%s' "$ver_line" | wc -c)
-  if [ "$ver_len" -ge 32 ]; then
-    echo "::error::固件版本串 ${ver_len} 字节，超过 SR1010 固件头 32 字节 H_VERSION 字段可容纳的 31 字节"
+fi
+
+if ! grep -q '^CONFIG_VERSION_DIST="ZWRT"$' .config; then
+  actual=$(grep '^CONFIG_VERSION_DIST=' .config || echo "(未设置)")
+  echo "::error::CONFIG_VERSION_DIST 应为 ZWRT（设备上拼出 \"ZWRT Weekly ...\"），实际为 ${actual}"
+  rc=1
+fi
+
+# 固件头长度：sr1010-mkfw.py 的 H_VERSION 只有 32 字节，put_str() 在
+# len >= 32 时 sys.exit 且不截断。mkfw 收到的 -v 是
+# "$(VERSION_DIST) $(VERSION_NUMBER)"，两段加空格必须 < 32 字节。
+# 超长会让 target/linux install 失败，而顶层 make 只打一句
+# "ERROR: target/linux failed to build."，真实原因被吞掉（踩过两次）。
+if grep -q '^CONFIG_VERSION_NUMBER=' .config && grep -q '^CONFIG_VERSION_DIST=' .config; then
+  v_dist=$(grep '^CONFIG_VERSION_DIST=' .config | sed 's/^CONFIG_VERSION_DIST=//;s/^"//;s/"$//')
+  v_num=$(grep '^CONFIG_VERSION_NUMBER=' .config | sed 's/^CONFIG_VERSION_NUMBER=//;s/^"//;s/"$//')
+  v_hdr="${v_dist} ${v_num}"
+  v_len=$(printf '%s' "$v_hdr" | wc -c)
+  if [ "$v_len" -ge 32 ]; then
+    echo "::error::固件头版本串 '${v_hdr}' 共 ${v_len} 字节，超过 SR1010 H_VERSION 字段可容纳的 31 字节"
     rc=1
   else
-    echo "固件版本: ${ver_line}（${ver_len} 字节）"
+    echo "固件版本: ${v_hdr}（固件头 ${v_len} 字节）"
   fi
 fi
 

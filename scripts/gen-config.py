@@ -142,25 +142,26 @@ def discover_devices(root: pathlib.Path) -> list[str]:
     return found
 
 
-def build_version() -> str | None:
-    """拼出写进固件的版本号：ZWRT Weekly <YYYYMMDD> <短哈希>。
+def build_version() -> tuple[str, str] | None:
+    """拼出写进固件的版本信息，返回 (VERSION_DIST, VERSION_NUMBER)。
 
-    写入路径：这里产出 CONFIG_VERSION_NUMBER，include/version.mk 的
-    VERSION_SED_SCRIPT 把 %V 替换成该值，落到 base-files 的
-    /etc/openwrt_release、/etc/openwrt_version、/usr/lib/os-release 与
-    /etc/banner。因此只需在 .config 里设这一项，不必改 ZWRT 源码。
+    为什么拆成两段：SR1010 固件头只有 32 字节，而 mkfw 收到的 -v 参数是
+    "$(VERSION_DIST) $(VERSION_NUMBER)"（见 target/linux/zte/image/Makefile），
+    两段加空格合起来必须短于 32 字节。
 
-    日期取北京时间，与仓库里发布标签、ci-artifact 分支名的时区保持一致
-    （见工作流的 TZ=Asia/Shanghai）。CI 里由工作流传入 BUILD_DATE，
-    本地直跑时回退到当前北京时间。
+    上游默认 VERSION_DIST=ImmortalWrt（12 字节），若 VERSION_NUMBER 再写
+    "ZWRT Weekly <日期> <哈希>"，合起来 40 字节，打包 SR1010 镜像时
+    sr1010-mkfw.py 的 put_str() 直接 sys.exit("value too long")，
+    而顶层 make 只打一句 "ERROR: target/linux failed to build."，极难定位。
 
-    短哈希取 ZWRT_SHA_SHORT 的前 7 位（git 标准的短哈希长度）。
+    因此把 VERSION_DIST 设为 "ZWRT"，VERSION_NUMBER 只放
+    "Weekly <YYYYMMDD> <7位哈希>"。设备上的 DISTRIB_DESCRIPTION 是
+    "%D %V %C"，正好拼出 "ZWRT Weekly 20261210 ad4ee5a"，
+    而固件头只占 28 字节。
 
-    ⚠ 整个字符串必须短于 32 字节：sr1010-mkfw.py 的固件头 H_VERSION 字段
-    只有 32 字节，且 put_str() 在 len(raw) >= size 时直接 sys.exit，
-    不会截断。超出会让 target/linux install 在打包 SR1010 镜像时失败，
-    而顶层 make 只打印一句 "ERROR: target/linux failed to build."，
-    真实原因被吞掉，极难定位（曾用 12 位哈希 + 日期拼出 33 字节踩过一次）。
+    日期取北京时间，与发布标签、ci-artifact 分支名同一天。CI 里由工作流
+    传入 BUILD_DATE，本地直跑时回退到当前北京时间。
+    短哈希取 ZWRT_SHA_SHORT 的前 7 位（git 标准短哈希长度）。
     """
     build_date = os.environ.get("BUILD_DATE", "").strip()
     if not build_date:
@@ -177,13 +178,16 @@ def build_version() -> str | None:
               "本地直跑时需自行设置。", file=sys.stderr)
         return None
 
-    version = f"ZWRT Weekly {build_date} {short[:7]}"
-    # sr1010-mkfw.py 的 H_VERSION 是 32 字节，put_str 要求 len < size
-    if len(version.encode("ascii")) >= 32:
-        print(f"错误：固件版本串 {version!r} 超过 31 字节，"
-              "无法写入 SR1010 固件头的 32 字节 H_VERSION 字段", file=sys.stderr)
+    dist = "ZWRT"
+    number = f"Weekly {build_date} {short[:7]}"
+    # put_str() 要求 len(raw) < size，32 字节字段最多放 31 字节
+    header = f"{dist} {number}"
+    if len(header.encode("ascii")) >= 32:
+        print(f"错误：固件头版本串 {header!r} 共 {len(header)} 字节，"
+              "超过 SR1010 固件头 32 字节 H_VERSION 字段可容纳的 31 字节",
+              file=sys.stderr)
         return None
-    return version
+    return dist, number
 
 
 def main() -> int:
@@ -213,6 +217,7 @@ def main() -> int:
     version = build_version()
     if version is None:
         return 1
+    version_dist, version_number = version
 
     found = discover_devices(root)
     if not found:
@@ -241,23 +246,28 @@ def main() -> int:
         "CONFIG_TARGET_ROOTFS_SQUASHFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y",
-        # 固件版本：ZWRT Weekly <YYYYMMDD> <短哈希>。
-        # include/version.mk 会把它替换进 /etc/openwrt_release、
+        # 固件版本：设备上显示为 "ZWRT Weekly <YYYYMMDD> <短哈希>"。
+        # include/version.mk 把 %D/%V 替换进 /etc/openwrt_release、
         # /usr/lib/os-release、/etc/openwrt_version 与 /etc/banner。
         #
-        # VERSIONOPT 必须显式打开：VERSION_NUMBER 等符号写在
+        # 拆成 DIST + NUMBER 两段，是为了同时满足两个约束：
+        #   * DISTRIB_DESCRIPTION 是 "%D %V %C"，需要 %D 为 ZWRT、%V 以
+        #     Weekly 开头，才能拼出完整的 "ZWRT Weekly ..."
+        #   * SR1010 固件头的 H_VERSION 只有 32 字节，而 mkfw 收到的
+        #     -v 是 "$(VERSION_DIST) $(VERSION_NUMBER)"，两段加空格必须
+        #     短于 32 字节。上游默认 DIST=ImmortalWrt 会把预算吃光。
+        #
+        # VERSIONOPT 必须显式打开：VERSION_DIST/VERSION_NUMBER 等符号写在
         # package/base-files/image-config.in 的 "if VERSIONOPT" 块内，
         # 而 VERSIONOPT 默认 n，且它自己又依赖 IMAGEOPT（默认也是 n，
         # 见 scripts/package-metadata.pl 的 menuconfig IMAGEOPT）。
         # 只设 CONFIG_VERSION_NUMBER 而不开这两个开关，defconfig 会认为
         # 该符号不可见并把值丢掉，固件静默回落到上游默认的 25.12-SNAPSHOT。
         # 两个都要开，缺一不可（已用 kconfig 实测）。
-        #
-        # DISTRIB_DESCRIPTION 是 "%D %V %C"，因此这里只放 "ZWRT Weekly ..."，
-        # 发行版名（%D，默认 ImmortalWrt）与修订号（%C）由上游另行拼接。
         "CONFIG_IMAGEOPT=y",
         "CONFIG_VERSIONOPT=y",
-        f'CONFIG_VERSION_NUMBER="{version}"',
+        f'CONFIG_VERSION_DIST="{version_dist}"',
+        f'CONFIG_VERSION_NUMBER="{version_number}"',
     ]
 
     # 内核模块默认不全量编出。
@@ -364,7 +374,8 @@ def main() -> int:
             fh.write("ZWRT_DEVICES_ALL=%s\n" % " ".join(found))
 
     print(f"已选择 {len(devices)} / {len(found)} 个机型: {' '.join(devices)}")
-    print(f"固件版本: {version}")
+    print(f"固件版本: {version_dist} {version_number}"
+          f"（固件头 {len(version_dist) + 1 + len(version_number)} 字节）")
     print("内核模块: %s" % ("全量（CONFIG_ALL_KMODS=y）" if all_kmods
                            else "仅镜像所需及其依赖"))
     print(f"用户态软件包: {'全量（CONFIG_ALL=y）' if all_packages else '仅镜像所需及其依赖'}")

@@ -356,42 +356,67 @@ ZWRT Weekly 20261210 ad4ee5a
 - 短哈希取 `ZWRT_SHA_SHORT` 的前 7 位（git 标准的短哈希长度）
 - 取不到短哈希时 `gen-config.py` 直接报错退出，不会产出无标识的固件
 
-**整个版本串必须短于 32 字节。** `sr1010-mkfw.py` 的固件头 `H_VERSION`
-只有 32 字节，且 `put_str()` 在 `len >= 32` 时直接 `sys.exit`，不截断。
-超长会让 `target/linux install` 在打包 SR1010/SR1010 Max 镜像时失败，
-而顶层 make 只打一句 `ERROR: target/linux failed to build.`，真实原因被吞掉。
-最初用 12 位哈希拼出 33 字节就踩过这个坑，因此代码里固定截到 7 位，
-并在 `gen-config.py` 与 `validate-config.sh` 两处都做了长度校验。
+写入路径：`gen-config.py` 把版本拆成两段写进 `.config`——
 
-写入路径：`gen-config.py` 把该值写进 `.config` 的 `CONFIG_VERSION_NUMBER`，
-`include/version.mk` 的 `VERSION_SED_SCRIPT` 再把 `%V` 替换进 base-files 的
+```
+CONFIG_VERSION_DIST="ZWRT"
+CONFIG_VERSION_NUMBER="Weekly 20261210 ad4ee5a"
+```
+
+`include/version.mk` 的 `VERSION_SED_SCRIPT` 再把 `%D`/`%V` 替换进 base-files 的
 `/etc/openwrt_release`、`/etc/openwrt_version`、`/usr/lib/os-release` 与
 `/etc/banner`。因此**不需要改 ZWRT 源码或加补丁**。
 
-有个必须同时开的开关：`VERSION_NUMBER` 位于 `package/base-files/image-config.in`
+### 为什么必须拆成两段
+
+`sr1010-mkfw.py` 的固件头 `H_VERSION` 只有 32 字节，`put_str()` 在
+`len >= 32` 时直接 `sys.exit`，**不截断**。而 mkfw 收到的 `-v` 参数是
+`"$(VERSION_DIST) $(VERSION_NUMBER)"`（见 `target/linux/zte/image/Makefile`），
+两段加空格合起来必须短于 32 字节。
+
+上游默认 `VERSION_DIST=ImmortalWrt`（12 字节）。如果 `VERSION_NUMBER` 再写
+`ZWRT Weekly <日期> <哈希>`，合起来就是 40 字节，打包 SR1010 镜像时直接
+`value too long for 0x20-byte field`。更麻烦的是顶层 make 只打一句
+`ERROR: target/linux failed to build.`，真实原因被吞掉——这个坑踩了两次。
+
+拆成 `DIST=ZWRT` + `NUMBER=Weekly <日期> <7位哈希>` 后：
+
+| 位置 | 内容 |
+| :--- | :--- |
+| 固件头（32 字节限制） | `ZWRT Weekly 20261210 ad4ee5a`（28 字节） |
+| `/etc/openwrt_version` | `r38363`（上游 `%C`） |
+| `DISTRIB_DESCRIPTION` | `ZWRT Weekly 20261210 ad4ee5a r38363` |
+| `/usr/lib/os-release` `PRETTY_NAME` | `ZWRT Weekly 20261210 ad4ee5a` |
+
+`DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，正好得到完整形式。
+
+### 必须同时开的两个开关
+
+`VERSION_DIST`/`VERSION_NUMBER` 位于 `package/base-files/image-config.in`
 的 `if VERSIONOPT` 块内，而 `VERSIONOPT` 又依赖 `IMAGEOPT`，两者默认都是 `n`
-（见 `scripts/package-metadata.pl`）。所以 `.config` 里要同时写：
+（见 `scripts/package-metadata.pl`）。少开任一个，`make defconfig` 都会认为
+该符号不可见、把值丢掉，固件静默回落到上游默认的 `25.12-SNAPSHOT`——不报错，
+只是版本号不对。
 
-```
-CONFIG_IMAGEOPT=y
-CONFIG_VERSIONOPT=y
-CONFIG_VERSION_NUMBER="ZWRT Weekly 20261209 adc123def456"
-```
-
-少开任一个，`make defconfig` 都会认为该符号不可见、把值丢掉，固件静默
-回落到上游默认的 `25.12-SNAPSHOT`——不报错，只是版本号不对。
-`validate-config.sh` 对这三项都有校验。
+`validate-config.sh` 对 `IMAGEOPT`、`VERSIONOPT`、`VERSION_DIST`、
+`VERSION_NUMBER` 四项都做校验，并额外检查 `DIST + 空格 + NUMBER` 是否
+< 32 字节。
 
 设备上查看：
 
 ```sh
-cat /etc/openwrt_version          # ZWRT Weekly 20261209 abc123def456
+cat /etc/openwrt_version          # r38363（上游修订号，%C）
+. /etc/openwrt_release; echo "$DISTRIB_RELEASE"
+# Weekly 20261210 ad4ee5a
 . /etc/openwrt_release; echo "$DISTRIB_DESCRIPTION"
-# ImmortalWrt ZWRT Weekly 20261209 abc123def456 r38363
+# ZWRT Weekly 20261210 ad4ee5a r38363
+cat /usr/lib/os-release | grep PRETTY_NAME
+# PRETTY_NAME="ZWRT Weekly 20261210 ad4ee5a"
 ```
 
-`DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，所以前面仍有上游的发行版名
-`ImmortalWrt`、后面跟着上游的修订号 `%C`。只改 `VERSION_NUMBER` 不影响这两项。
+`DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，所以后面会跟上上游的修订号 `%C`
+（`REVISION`，由 `scripts/getver.sh` 从源码树算出）。`/etc/openwrt_version`
+只有这个修订号，不含版本串——上游模板里它就是 `%C`。
 
 ## 工作流结构
 
