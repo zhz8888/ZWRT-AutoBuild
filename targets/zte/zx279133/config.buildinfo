@@ -1,0 +1,108 @@
+CONFIG_TARGET_zte=y
+CONFIG_TARGET_zte_zx279133=y
+CONFIG_TARGET_MULTI_PROFILE=y
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_cmdc_hx5-9salite=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_cmdc_hx5-9salite=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_skyworth_sk-d840n=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_skyworth_sk-d840n=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_skyworth_sk-d849n-cu=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_skyworth_sk-d849n-cu=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_star_sg350h=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_star_sg350h=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7005mv3=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005tv3=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7005tv3=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7015tv3=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7015tv3=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7015uv3b=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7015uv3b=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615uv3b=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7615uv3b=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615av5=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615av5=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615v2=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615v2=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7715v5=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7715v5=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_zxslc-sr1010=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010=""
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_zxslc-sr1010-max=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010-max=""
+CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+CONFIG_LIBCURL_COOKIES=y
+CONFIG_LIBCURL_CRYPTO_AUTH=y
+CONFIG_LIBCURL_FILE=y
+CONFIG_LIBCURL_FTP=y
+CONFIG_LIBCURL_HTTP=y
+CONFIG_LIBCURL_HTTP2=y
+CONFIG_LIBCURL_HTTP_AUTH=y
+CONFIG_LIBCURL_OPENSSL=y
+CONFIG_LIBCURL_PROXY=y
+CONFIG_LIBCURL_TFTP=y
+CONFIG_LIBCURL_THREADED_RESOLVER=y
+CONFIG_LIBCURL_UNIX_SOCKETS=y
+CONFIG_LIBCURL_ZLIB=y
+CONFIG_PACKAGE_curl=y
+# CONFIG_PACKAGE_firewall is not set
+CONFIG_PACKAGE_firewall4=y
+CONFIG_PACKAGE_fwupdate=y
+CONFIG_PACKAGE_ip-full=y
+# CONFIG_PACKAGE_ip-tiny is not set
+# CONFIG_PACKAGE_iptables-mod-fullconenat is not set
+# CONFIG_PACKAGE_iptables-nft is not set
+# CONFIG_PACKAGE_kmod-ipt-fullconenat is not set
+# CONFIG_PACKAGE_kmod-ipt-nat is not set
+CONFIG_PACKAGE_kmod-nf-socket=y
+CONFIG_PACKAGE_kmod-nf-tproxy=y
+CONFIG_PACKAGE_kmod-nft-fib=y
+CONFIG_PACKAGE_kmod-nft-fullcone=y
+CONFIG_PACKAGE_kmod-nft-socket=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_libbpf=y
+CONFIG_PACKAGE_libcurl=y
+CONFIG_PACKAGE_libelf=y
+# CONFIG_PACKAGE_libip4tc is not set
+# CONFIG_PACKAGE_libip6tc is not set
+# CONFIG_PACKAGE_libiptext is not set
+# CONFIG_PACKAGE_libiptext-nft is not set
+# CONFIG_PACKAGE_libiptext6 is not set
+CONFIG_PACKAGE_liblua=y
+CONFIG_PACKAGE_libnghttp2=y
+CONFIG_PACKAGE_libpthread=y
+CONFIG_PACKAGE_libubus-lua=y
+CONFIG_PACKAGE_libuci-lua=y
+# CONFIG_PACKAGE_libxtables is not set
+CONFIG_PACKAGE_lua=y
+CONFIG_PACKAGE_luci-app-aurora-config=y
+CONFIG_PACKAGE_luci-app-fwupdate=y
+CONFIG_PACKAGE_luci-app-lucky=y
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Haproxy is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Server is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Simple_Obfs is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SmartDNS is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_V2ray_Geoview is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_V2ray_Plugin is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray is not set
+CONFIG_PACKAGE_luci-app-prism=y
+# CONFIG_PACKAGE_luci-app-rclone_INCLUDE_rclone-ng is not set
+# CONFIG_PACKAGE_luci-app-rclone_INCLUDE_rclone-webui is not set
+CONFIG_PACKAGE_luci-app-zte-iptv=y
+CONFIG_PACKAGE_luci-i18n-aurora-config-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-fwupdate-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-lucky-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
+CONFIG_PACKAGE_luci-lib-ip=y
+CONFIG_PACKAGE_luci-lib-jsonc=y
+CONFIG_PACKAGE_luci-lib-nixio=y
+CONFIG_PACKAGE_luci-theme-aurora=y
+CONFIG_PACKAGE_luci-theme-design=y
+CONFIG_PACKAGE_lucky=y
+# CONFIG_PACKAGE_xtables-nft is not set
+CONFIG_PACKAGE_zte-iptv-msd=y
+CONFIG_PACKAGE_zte-iptv-omcproxy=y
+CONFIG_TARGET_ALL_PROFILES=y

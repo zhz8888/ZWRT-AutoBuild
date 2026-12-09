@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "architecture": "aarch64_cortex-a53",
+  "packages": {
+    "autocore": "42",
+    "automount": "10",
+    "base-files": "1~4cd1235",
+    "block-mount": "2026.05.23~16718b6e-r1",
+    "dropbear": "2025.89-r3",
+    "fstools": "2026.05.23~16718b6e-r1",
+    "fwtool": "2025.10.03~04cd252e-r1",
+    "kernel": "7.3.7~399581f02c0407e9a55f9b1d6ca3705b-r1",
+    "libatomic": "14.3.0-r5",
+    "libc": "1.2.5-r5",
+    "libgcc": "14.3.0-r5",
+    "libpthread": "1.2.5-r5",
+    "librt": "1.2.5-r5",
+    "mtd": "27",
+    "nand-utils": "2.3.0-r1",
+    "ntfs3-mount": "10",
+    "ubi-utils": "2.3.0-r1"
+  }
+}
