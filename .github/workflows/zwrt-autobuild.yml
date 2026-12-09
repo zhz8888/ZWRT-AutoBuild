@@ -141,9 +141,11 @@ jobs:
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/install-deps.sh
 
-      - name: 缓存下载的源码包
+      # 只恢复、不保存：SDK job 会把工具链/内核源码下载进 zwrt/dl，
+      # 这个目录实测接近 10 GiB，再保存一份会挤掉 189 MiB 的 SDK 缓存。
+      - name: 恢复下载的源码包缓存
         if: steps.sdk-cache.outputs.cache-hit != 'true'
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: zwrt/dl
