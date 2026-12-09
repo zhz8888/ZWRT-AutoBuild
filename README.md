@@ -344,6 +344,34 @@ apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使
 
 手动指定 `release_tag` 时沿用该标签，名称仍按同一时刻的北京时间生成。
 
+### 固件内部版本号
+
+固件里显示的版本是 `ZWRT Weekly <YYYYMMDD> <短哈希>`，例如：
+
+```
+ZWRT Weekly 20261209 abc123def456
+```
+
+- 日期同样是**北京时间**，与发布标签同一天，跨日时不会出现「标签 12-10、版本 12-09」
+- 短哈希是 `resolve-commit.sh` 解析出的 ZWRT 提交（12 位），与 Release 说明里的一致
+- 取不到短哈希时 `gen-config.py` 直接报错退出，不会产出无标识的固件
+
+写入路径：`gen-config.py` 把该值写进 `.config` 的 `CONFIG_VERSION_NUMBER`，
+`include/version.mk` 的 `VERSION_SED_SCRIPT` 再把 `%V` 替换进 base-files 的
+`/etc/openwrt_release`、`/etc/openwrt_version`、`/usr/lib/os-release` 与
+`/etc/banner`。因此**不需要改 ZWRT 源码或加补丁**。
+
+设备上查看：
+
+```sh
+cat /etc/openwrt_version          # ZWRT Weekly 20261209 abc123def456
+. /etc/openwrt_release; echo "$DISTRIB_DESCRIPTION"
+# ImmortalWrt ZWRT Weekly 20261209 abc123def456 r38363
+```
+
+`DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，所以前面仍有上游的发行版名
+`ImmortalWrt`、后面跟着上游的修订号 `%C`。只改 `VERSION_NUMBER` 不影响这两项。
+
 ## 工作流结构
 
 三个 job 串行执行，各自独立超时：
@@ -396,6 +424,10 @@ bash scripts/apply-patches.sh zwrt
 
 # 2. 生成配置（EXTRA_PACKAGES / DEVICES_INPUT / BUILD_ALL_* 可选）
 export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
+# 固件版本号要用的两个变量。CI 里由工作流自动提供；
+# 本地直跑必须自己给，否则 gen-config.py 会报错退出。
+export ZWRT_SHA_SHORT=$(git -C zwrt rev-parse --short=12 HEAD)
+export BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
 python3 scripts/gen-config.py zwrt
 bash scripts/validate-config.sh zwrt
 

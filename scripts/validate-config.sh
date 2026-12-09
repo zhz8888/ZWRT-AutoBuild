@@ -74,6 +74,18 @@ if [ "$rc" -eq 0 ]; then
   fi
 fi
 
+# 固件版本号：形如 ZWRT Weekly <YYYYMMDD> <短哈希>。
+# 它是 CONFIG_VERSION_NUMBER 的值，经 include/version.mk 的 %V 替换写进
+# /etc/openwrt_release、/usr/lib/os-release 与 /etc/banner。defconfig 若
+# 把它丢掉，固件就会显示上游默认的 25.12-SNAPSHOT，且不会有任何报错。
+if ! grep -q '^CONFIG_VERSION_NUMBER="ZWRT Weekly [0-9]\{8\} [0-9a-f]\{7,40\}"$' .config; then
+  actual=$(grep '^CONFIG_VERSION_NUMBER=' .config || echo "(未设置)")
+  echo "::error::CONFIG_VERSION_NUMBER 不是预期的 ZWRT Weekly <YYYYMMDD> <短哈希>，实际为 ${actual}"
+  rc=1
+else
+  echo "固件版本: $(grep '^CONFIG_VERSION_NUMBER=' .config | sed 's/^CONFIG_VERSION_NUMBER=//')"
+fi
+
 # 全机型 LuCI 语言包及其本体：i18n 包的 DEPENDS 是本体的包名，
 # 本体被裁掉时 i18n 也装不进镜像，这里成对检查。
 for pkg in luci-i18n-diskman-zh-cn luci-i18n-ramfree-zh-cn \

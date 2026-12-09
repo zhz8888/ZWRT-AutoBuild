@@ -24,6 +24,8 @@ kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置的 md5
   DEVICES_INPUT       手动指定的机型子集（空格分隔，留空表示全部）
   BUILD_ALL_PACKAGES  1 表示额外编出全量用户态软件包仓库（CONFIG_ALL）
   BUILD_ALL_KMODS     1 表示全量编出内核模块（CONFIG_ALL_KMODS）
+  ZWRT_SHA_SHORT      本次构建的 ZWRT 提交短哈希（resolve-commit.sh 产出）
+  BUILD_DATE          固件版本里的构建日期，格式 YYYYMMDD（北京时间）
   GITHUB_ENV          GitHub Actions 环境文件，用于输出 ZWRT_DEVICES
 """
 
@@ -31,6 +33,7 @@ import os
 import pathlib
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 
 # ---------------------------------------------------------------------------
 # 所有机型都装的 LuCI 中文语言包。
@@ -139,6 +142,39 @@ def discover_devices(root: pathlib.Path) -> list[str]:
     return found
 
 
+def build_version() -> str | None:
+    """拼出写进固件的版本号：ZWRT Weekly <YYYYMMDD> <短哈希>。
+
+    写入路径：这里产出 CONFIG_VERSION_NUMBER，include/version.mk 的
+    VERSION_SED_SCRIPT 把 %V 替换成该值，落到 base-files 的
+    /etc/openwrt_release、/etc/openwrt_version、/usr/lib/os-release 与
+    /etc/banner。因此只需在 .config 里设这一项，不必改 ZWRT 源码。
+
+    日期取北京时间，与仓库里发布标签、ci-artifact 分支名的时区保持一致
+    （见工作流的 TZ=Asia/Shanghai）。CI 里由工作流传入 BUILD_DATE，
+    本地直跑时回退到当前北京时间。
+
+    短哈希取 ZWRT_SHA_SHORT（resolve-commit.sh 输出，12 位）。取不到时
+    直接报错而不是编个无标识的固件 —— 版本号的意义就是能对上具体提交。
+    """
+    build_date = os.environ.get("BUILD_DATE", "").strip()
+    if not build_date:
+        # 本地直跑：按北京时间取当天。CI 上始终由工作流传入，走不到这里。
+        build_date = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+    if not re.fullmatch(r"\d{8}", build_date):
+        print(f"错误：BUILD_DATE 必须是 YYYYMMDD，实际为 {build_date!r}", file=sys.stderr)
+        return None
+
+    short = os.environ.get("ZWRT_SHA_SHORT", "").strip()
+    if not re.fullmatch(r"[0-9a-f]{7,40}", short):
+        print("错误：ZWRT_SHA_SHORT 缺失或格式不对（应为 7–40 位十六进制）。"
+              "它由 scripts/resolve-commit.sh 写入 GITHUB_ENV，"
+              "本地直跑时需自行设置。", file=sys.stderr)
+        return None
+
+    return f"ZWRT Weekly {build_date} {short}"
+
+
 def main() -> int:
     # --prune 是给 validate-config.sh 在 defconfig 之后调用的后处理入口：
     # 生成配置时还不存在孤立子选项，它们要到 defconfig 展开上游 default y
@@ -162,6 +198,10 @@ def main() -> int:
     # 内核模块默认只编固件需要的；全量编会撞上内核 7.3 的 FILES/DEPENDS 缺陷，
     # 详见下方 CONFIG_ALL_KMODS 处的注释。
     all_kmods = os.environ.get("BUILD_ALL_KMODS", "").strip().lower() in ("1", "true")
+
+    version = build_version()
+    if version is None:
+        return 1
 
     found = discover_devices(root)
     if not found:
@@ -190,6 +230,12 @@ def main() -> int:
         "CONFIG_TARGET_ROOTFS_SQUASHFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y",
+        # 固件版本：ZWRT Weekly <YYYYMMDD> <短哈希>。
+        # include/version.mk 会把它替换进 /etc/openwrt_release、
+        # /usr/lib/os-release、/etc/openwrt_version 与 /etc/banner。
+        # DISTRIB_DESCRIPTION 是 "%D %V %C"，因此这里只放 "ZWRT Weekly ..."，
+        # 发行版名（%D，默认 ImmortalWrt）与修订号（%C）由上游另行拼接。
+        f'CONFIG_VERSION_NUMBER="{version}"',
     ]
 
     # 内核模块默认不全量编出。
@@ -296,6 +342,7 @@ def main() -> int:
             fh.write("ZWRT_DEVICES_ALL=%s\n" % " ".join(found))
 
     print(f"已选择 {len(devices)} / {len(found)} 个机型: {' '.join(devices)}")
+    print(f"固件版本: {version}")
     print("内核模块: %s" % ("全量（CONFIG_ALL_KMODS=y）" if all_kmods
                            else "仅镜像所需及其依赖"))
     print(f"用户态软件包: {'全量（CONFIG_ALL=y）' if all_packages else '仅镜像所需及其依赖'}")
