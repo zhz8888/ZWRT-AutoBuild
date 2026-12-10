@@ -84,9 +84,11 @@ fi
 if [ "$rc" -eq 0 ]; then
   python3 "$SCRIPT_DIR/gen-config.py" --prune "$ROOT"
   make defconfig >/dev/null
-  rebound=$(grep -cE '^CONFIG_PACKAGE_[A-Za-z0-9_.+-]+_INCLUDE_.*=y$' .config || true)
+  # 只统计「本体明确未选中」的孤立项；本体已选中的 _INCLUDE_ 子选项
+  # （例如 luci-app-diskman 的 btrfs_progs/lsblk）是合法配置，不应告警。
+  rebound=$(python3 "$SCRIPT_DIR/gen-config.py" --count-orphans "$ROOT")
   if [ "${rebound:-0}" -gt 0 ]; then
-    echo "::warning::仍有 ${rebound} 个 _INCLUDE_ 子选项为 y，请人工确认其本体是否已选中"
+    echo "::warning::仍有 ${rebound} 个孤立 _INCLUDE_ 子选项，请人工确认其本体是否已选中"
   fi
 fi
 

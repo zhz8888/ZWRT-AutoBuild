@@ -222,9 +222,15 @@ def main() -> int:
         prune_orphan_suboptions(root / ".config")
         return 0
 
+    if len(sys.argv) == 3 and sys.argv[1] == "--count-orphans":
+        root = pathlib.Path(sys.argv[2]).resolve()
+        print(len(find_orphan_suboptions(root / ".config")))
+        return 0
+
     if len(sys.argv) != 2:
         print("用法: gen-config.py <ZWRT 源码目录>\n"
-              "      gen-config.py --prune <ZWRT 源码目录>", file=sys.stderr)
+              "      gen-config.py --prune <ZWRT 源码目录>\n"
+              "      gen-config.py --count-orphans <ZWRT 源码目录>", file=sys.stderr)
         return 2
 
     root = pathlib.Path(sys.argv[1]).resolve()
@@ -440,6 +446,34 @@ def main() -> int:
     return 0
 
 
+def _package_values(cfg_path: pathlib.Path) -> dict[str, str]:
+    """读取 .config 中 PACKAGE_ 项的 y/m/n 状态。"""
+    cfg: dict[str, str] = {}
+    if not cfg_path.exists():
+        return cfg
+    text = cfg_path.read_text(encoding="utf-8", errors="ignore")
+    for line in text.splitlines():
+        s = line.strip()
+        m = re.match(r"^CONFIG_PACKAGE_([A-Za-z0-9_.+-]+)=([ym])$", s)
+        if m:
+            cfg[m.group(1)] = m.group(2)
+            continue
+        m = re.match(r"^# CONFIG_PACKAGE_([A-Za-z0-9_.+-]+) is not set$", s)
+        if m:
+            cfg[m.group(1)] = "n"
+    return cfg
+
+
+def find_orphan_suboptions(cfg_path: pathlib.Path) -> set[str]:
+    """返回仍为 y 且本体明确未选中的 _INCLUDE_ 子选项。"""
+    cfg = _package_values(cfg_path)
+    return {
+        name for name, val in cfg.items()
+        if val == "y" and "_INCLUDE_" in name
+        and cfg.get(name.split("_INCLUDE_")[0]) == "n"
+    }
+
+
 def prune_orphan_suboptions(cfg_path: pathlib.Path) -> int:
     """关闭「本体未选、子选项却为 y」的孤立配置项。
 
@@ -454,29 +488,11 @@ def prune_orphan_suboptions(cfg_path: pathlib.Path) -> int:
 
     必须在 make defconfig 之后调用 —— 孤立项正是 defconfig 展开时才出现的。
     """
-    if not cfg_path.exists():
-        return 0
-
-    cfg: dict[str, str] = {}
-    text = cfg_path.read_text(encoding="utf-8", errors="ignore")
-    for line in text.splitlines():
-        s = line.strip()
-        m = re.match(r"^CONFIG_PACKAGE_([A-Za-z0-9_.+-]+)=([ym])$", s)
-        if m:
-            cfg[m.group(1)] = m.group(2)
-            continue
-        m = re.match(r"^# CONFIG_PACKAGE_([A-Za-z0-9_.+-]+) is not set$", s)
-        if m:
-            cfg[m.group(1)] = "n"
-
-    orphans = {
-        name for name, val in cfg.items()
-        if val == "y" and "_INCLUDE_" in name
-        and cfg.get(name.split("_INCLUDE_")[0]) == "n"
-    }
+    orphans = find_orphan_suboptions(cfg_path)
     if not orphans:
         return 0
 
+    text = cfg_path.read_text(encoding="utf-8", errors="ignore")
     out = []
     for line in text.splitlines():
         m = re.match(r"^CONFIG_PACKAGE_([A-Za-z0-9_.+-]+)=y$", line.strip())
