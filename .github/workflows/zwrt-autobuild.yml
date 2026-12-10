@@ -77,9 +77,13 @@ env:
   DEVICES_INPUT: ${{ github.event.inputs.devices }}
   EXTRA_PACKAGES: luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky
   AURORA_THEME_REPO: https://github.com/eamonxg/luci-theme-aurora.git
+  # 外部包仓库固定到提交，避免同一 ZWRT 提交在不同时间构建出不同内容
+  AURORA_THEME_REF: 1e0488f3e521e965a18e6ee7735085f01dd07019
   AURORA_CONFIG_REPO: https://github.com/eamonxg/luci-app-aurora-config.git
+  AURORA_CONFIG_REF: a5299ce0144859f47683ec3bc40805bf616f534f
   # 多包仓库：同时提供 luci-app-lucky 与它依赖的 lucky 二进制包
   LUCKY_REPO: https://github.com/gdy666/luci-app-lucky.git
+  LUCKY_REF: b07f65c28bb5fa3da1fea4b8af5ce24a1488e79a
 
 jobs:
   # -------------------------------------------------------------------------
