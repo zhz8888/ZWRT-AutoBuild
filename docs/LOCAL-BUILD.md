@@ -12,7 +12,7 @@
 
 ### 磁盘
 
-全量构建（14 个机型 + 全部 kmod）占用约 **15 GB**，其中：
+全量构建（当前 15 个机型 + 全部 kmod）占用约 **15 GB**，其中：
 
 | 目录 | 用途 | 实测占用 |
 | :--- | :--- | ---: |
@@ -101,7 +101,8 @@ uci-defaults 按文件名字母序执行，`zz-` 前缀保证它排在最后，�
 bash scripts/apply-patches.sh zwrt
 ```
 
-`scripts/patches/` 下的补丁修正两类问题：
+`scripts/patches/` 下的补丁修正内核 7.3 路径与模块声明、luci 缺少
+`BuildPackage`、target feed 404 以及默认主题等问题：
 
 - **内核 7.3 目录调整**：ZWRT 的 kmod 定义仍指向 `lib/` 旧路径，
   **跳过这一步会导致整个 `package/kernel/linux` 失败，所有机型镜像都产不出来**
@@ -222,7 +223,7 @@ OpenWrt 软件源一致），以及 ci-artifact 分支用的原始 `.apk`。
 
 一次成功的构建应满足：
 
-| 项目 | 期望值（14 机型全量） |
+| 项目 | 参考值（历史 14 机型实测，当前为 15 款） |
 | :--- | :--- |
 | 机型镜像 `*-squashfs-sysupgrade.bin` | 12 个，每个约 30 MB |
 | initramfs `*-initramfs.itb` | 14 个（全部机型） |

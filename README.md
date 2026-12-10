@@ -183,7 +183,9 @@ aarch64 上默认开启、rclone 的 webui 也是，但本体包并未选中—�
 
 机型清单由 `scripts/gen-config.py` 从 ZWRT 源码树的
 `target/linux/zte/image/**/*.mk` 中扫描 `TARGET_DEVICES +=` 自动得出，
-**仓库新增机型时无需修改本仓库的任何文件**。当前共 15 款：
+新增普通机型时无需修改本仓库；但新增**带 USB 接口**的机型需要同步
+`scripts/gen-config.py` 的 `USB_DEVICES`，否则不会自动追加 cifs/samba 包。
+当前共 15 款：
 
 | 机型型号 | 机型 slug | 定义位置 |
 | :--- | :--- | :--- |
@@ -192,6 +194,7 @@ aarch64 上默认开启、rclone 的 webui 也是，但本体包并未选中—�
 | STAR SG350H | `star_sg350h` | `image/pon-onus.mk` |
 | CMDC HX5-9saLite | `cmdc_hx5-9salite` | `image/pon-onus.mk` |
 | ZTE ZXHN F7005MV3 | `zte_f7005mv3` | `image/pon-onus.mk` |
+| ZTE ZXHN F7005TV3 | `zte_f7005tv3` | `image/boards/community/` |
 | ZTE ZXHN G7615 | `zte_g7615` | `image/pon-onus.mk` |
 | ZTE ZXHN G7615AV5 | `zte_g7615av5` | `image/boards/community/` |
 | ZTE ZXHN G7615V2 | `zte_g7615v2` | `image/boards/community/` |
@@ -268,8 +271,9 @@ Aurora 的默认主题由 `zz-99-zwrt-aurora` 设置。`/etc/uci-defaults` 按�
 
 产物有两条发布渠道：GitHub Release（固件 + 压缩包）与 `ci-artifact/<北京时间>` 分支（固件 + 原始 `.apk`）。
 
-以一次 14 机型全量构建为例：12 个 sysupgrade 镜像、14 个 initramfs、
-145 个 kmod 包、17 个 Target 包、177 个 feeds 包（base 138 / luci 29 / packages 10）。
+以一次全量构建为例（机型与 feeds 数量会随上游变化，以下为历史 14 机型构建数据）：
+12 个 sysupgrade 镜像、14 个 initramfs、145 个 kmod 包、17 个 Target 包、
+177 个 feeds 包（base 138 / luci 29 / packages 10）。
 
 ### GitHub Release
 
@@ -530,7 +534,8 @@ CI 用 GitHub 托管运行器，直连各上游正常；国内自建机需要这
 ## 说明
 
 - 仓库只包含流水线编排与构建脚本，**不包含** ZWRT 源码本身；构建时从上游检出。
-- 编译在 GitHub 托管的 `ubuntu-24.04` 运行器上完成，14 机型全量构建实测约 1 小时 26 分。
+- 编译在 GitHub 托管的 `ubuntu-24.04` 运行器上完成；历史 14 机型全量构建实测约
+  1 小时 26 分，当前机型数已增至 15，耗时会相应增加。
 - 未在真机上验证过产物的可刷写性，使用前请自行确认机型与分区方案。
 
 ## 许可证
