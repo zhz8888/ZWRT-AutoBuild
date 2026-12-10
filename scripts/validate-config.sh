@@ -199,26 +199,35 @@ fi
 
 # SR1010（非 Max）必须**不带** lucky：它的 rootfs 要塞进 41 MiB 固件槽位，
 # lucky 静态二进制占 13.6 MB 且 xz 压不动。
-sr1010_line=$(grep '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010="' .config || true)
-if [ -z "$sr1010_line" ]; then
-  echo "::error::SR1010 没有按机型包配置行；lucky 会进镜像并超出 41 MiB 槽位"
-  rc=1
-else
-  if grep -q 'lucky' <<< "$sr1010_line"; then
-    echo "::error::SR1010 的按机型包配置里出现 lucky，镜像将超出 41 MiB 槽位"
+# devices 输入可以只选择部分机型，因此只在 SR1010 确实被选中时检查。
+if grep -q '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_zxslc-sr1010=y$' .config; then
+  sr1010_line=$(grep '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010="' .config || true)
+  if [ -z "$sr1010_line" ]; then
+    echo "::error::SR1010 没有按机型包配置行；lucky 会进镜像并超出 41 MiB 槽位"
     rc=1
-  fi
-  if ! grep -q 'luci-app-cifs-mount' <<< "$sr1010_line"; then
-    echo "::error::SR1010 是 USB 机型，按机型包配置里应有 luci-app-cifs-mount"
-    rc=1
+  else
+    if grep -q 'lucky' <<< "$sr1010_line"; then
+      echo "::error::SR1010 的按机型包配置里出现 lucky，镜像将超出 41 MiB 槽位"
+      rc=1
+    fi
+    if ! grep -q 'luci-app-cifs-mount' <<< "$sr1010_line"; then
+      echo "::error::SR1010 是 USB 机型，按机型包配置里应有 luci-app-cifs-mount"
+      rc=1
+    fi
   fi
 fi
 
 # SR1010-Max 走 sysupgrade-tar（rootfs 在 106 MiB UBI 卷），应当带 lucky。
-sr1010max_line=$(grep '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010-max="' .config || true)
-if [ -n "$sr1010max_line" ] && ! grep -q 'lucky' <<< "$sr1010max_line"; then
-  echo "::error::SR1010-Max 应当带 lucky；它走 UBI 卷，不受 41 MiB 槽位限制"
-  rc=1
+# 同样只在当前配置选中 SR1010-Max 时检查，避免影响其他机型子集。
+if grep -q '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_zxslc-sr1010-max=y$' .config; then
+  sr1010max_line=$(grep '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010-max="' .config || true)
+  if [ -z "$sr1010max_line" ]; then
+    echo "::error::SR1010-Max 没有按机型包配置行"
+    rc=1
+  elif ! grep -q 'lucky' <<< "$sr1010max_line"; then
+    echo "::error::SR1010-Max 应当带 lucky；它走 UBI 卷，不受 41 MiB 槽位限制"
+    rc=1
+  fi
 fi
 
 exit ${rc}

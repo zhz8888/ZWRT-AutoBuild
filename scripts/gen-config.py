@@ -261,9 +261,14 @@ def main() -> int:
         "# 由 .github/workflows/zwrt-autobuild.yml 自动生成",
         "CONFIG_TARGET_zte=y",
         "CONFIG_TARGET_zte_zx279133=y",
-        # 全部机型参与构建，所有设备共用同一个内核，保证 vermagic 唯一
+        # 所有设备共用同一个内核，保证 vermagic 唯一；只有未指定机型子集时
+        # 才默认启用全部 profile，否则 DEVICES_INPUT 会被 TARGET_ALL_PROFILES
+        # 的默认值反向覆盖，仍然构建全部机型。
         "CONFIG_TARGET_MULTI_PROFILE=y",
-        "CONFIG_TARGET_ALL_PROFILES=y",
+    ]
+    if not wanted:
+        lines.append("CONFIG_TARGET_ALL_PROFILES=y")
+    lines += [
         # 每台设备使用独立 rootfs，各自只装自己的 DEVICE_PACKAGES
         "CONFIG_TARGET_PER_DEVICE_ROOTFS=y",
         "CONFIG_TARGET_ROOTFS_SQUASHFS=y",
