@@ -36,7 +36,13 @@ t = pathlib.Path('target/linux/generic/kernel-7.3').read_text(encoding='utf-8')
 m = re.search(r'LINUX_VERSION-7\\.3\\s*=\\s*(\\.\\d+)', t)
 print('7.3' + (m.group(1) if m else ''))
 ")
-stamp=$(date -u +%Y%m%d)
+# 与固件版本、Release 标签保持同一北京时间；CI 传入构建 job 的 BUILD_DATE，
+# 本地直跑时按北京时间取当天。
+stamp="${BUILD_DATE:-$(TZ=Asia/Shanghai date +%Y%m%d)}"
+if ! printf '%s' "$stamp" | grep -Eq '^[0-9]{8}$'; then
+  echo "::error::BUILD_DATE 必须是 YYYYMMDD，实际为 $stamp"
+  exit 1
+fi
 
 # 发布号与 vermagic 用于拼出 ci-artifact 分支的 kmods 目录名，
 # 与 immortalwrt 官方格式一致：<内核版本>-<发布号>-<vermagic>

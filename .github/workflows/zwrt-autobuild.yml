@@ -455,6 +455,9 @@ jobs:
         run: bash repo/scripts/collect-images.sh zwrt out/images
 
       - name: 打包软件包与内核模块仓库
+        env:
+          # 与固件版本、发布标签同用构建 job 的北京时间日期
+          BUILD_DATE: ${{ steps.builddate.outputs.date }}
         run: bash repo/scripts/pack-packages.sh zwrt dist
 
       - name: 上传镜像产物
