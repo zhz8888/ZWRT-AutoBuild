@@ -228,22 +228,26 @@ SPI-NAND 分区待 SecBoot 验证。
 
 ### SR1010 不装 lucky
 
-`lucky` 全局选中（`=y`），但 `zte_zxslc-sr1010` 会在打包时把它删掉。
+`lucky` 与 `luci-app-lucky` 只编成 `=m`（进包仓库但不进共用 rootfs），
+再由 `CONFIG_TARGET_DEVICE_PACKAGES_*` 决定装进哪些机型：除
+`zte_zxslc-sr1010` 外的 14 台都装。
 
 原因：SR1010（非 Max）是唯一把 rootfs 塞进固定固件槽位的机型——
 `sr1010-firmware` 走 `sr1010-mkfw.py`，`SLOT_SIZE = 0x2900000`（41 MiB），
 扣掉 8 个坏块预留后上限 0x27e0000（39.88 MiB）。而 `lucky` 是静态链接的
 aarch64 单文件（14.3 MB），`xz -9e` 压缩后体积不变，在 squashfs 里实打实
 占 13.6 MB——实测含它 23.37 MB、不含 9.73 MB。samba4 一族进来后总超限
-2.14 MB，去掉 lucky 是唯一能一次解决的办法。
+2.14 MB。
 
 其余机型（含 SR1010-Max）都走 `sysupgrade-tar`，rootfs 落在 UBI 卷里，
 不受这个槽位限制，lucky 照常安装。
 
-实现方式：`gen-config.py` 的 `LUCKY_EXCLUDED_DEVICES` 里写机型，
-生成的 `CONFIG_TARGET_DEVICE_PACKAGES_*` 带上 `-lucky` 前缀。
-`include/image.mk` 的 `merge_packages` 保留该前缀，`mkfs_packages_remove`
-在打包该机型时执行 `apk del lucky`。
+**为什么不能「全局 `=y` + 按机型 `-lucky`」**：`luci-app-lucky` 的
+`LUCI_DEPENDS` 写死了 `+lucky`，打包时 `apk del lucky` 会被依赖检查拒绝；
+而 `include/image.mk` 里写的是 `-$(apk_target) del ...`，开头的减号让失败
+被静默忽略——构建照常往下跑、lucky 仍在 rootfs 里，最后还是超槽位。
+这个坑实际踩过一次：那次 rootfs 只降了 0.22 MB（去掉 design 主题的效果），
+lucky 的 13.6 MB 分毫未动，仍超限 0.44 MB。
 
 ### 默认主题
 
