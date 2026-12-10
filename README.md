@@ -226,14 +226,39 @@ SPI-NAND 分区待 SecBoot 验证。
 
 `defconfig` 之后会逐个校验这些包没有被依赖裁剪掉，缺失即报错。
 
+### SR1010 不装 lucky
+
+`lucky` 全局选中（`=y`），但 `zte_zxslc-sr1010` 会在打包时把它删掉。
+
+原因：SR1010（非 Max）是唯一把 rootfs 塞进固定固件槽位的机型——
+`sr1010-firmware` 走 `sr1010-mkfw.py`，`SLOT_SIZE = 0x2900000`（41 MiB），
+扣掉 8 个坏块预留后上限 0x27e0000（39.88 MiB）。而 `lucky` 是静态链接的
+aarch64 单文件（14.3 MB），`xz -9e` 压缩后体积不变，在 squashfs 里实打实
+占 13.6 MB——实测含它 23.37 MB、不含 9.73 MB。samba4 一族进来后总超限
+2.14 MB，去掉 lucky 是唯一能一次解决的办法。
+
+其余机型（含 SR1010-Max）都走 `sysupgrade-tar`，rootfs 落在 UBI 卷里，
+不受这个槽位限制，lucky 照常安装。
+
+实现方式：`gen-config.py` 的 `LUCKY_EXCLUDED_DEVICES` 里写机型，
+生成的 `CONFIG_TARGET_DEVICE_PACKAGES_*` 带上 `-lucky` 前缀。
+`include/image.mk` 的 `merge_packages` 保留该前缀，`mkfs_packages_remove`
+在打包该机型时执行 `apk del lucky`。
+
 ### 默认主题
 
-Aurora 被设为默认 LuCI 主题，`luci-theme-bootstrap` 与 `luci-theme-design`
-仍照常安装，可在 LuCI 中随时切回。
+Aurora 被设为默认 LuCI 主题，`luci-theme-bootstrap` 仍照常安装，可在 LuCI
+中随时切回。
 
-实现方式：`luci-theme-design` 自带的 `30_luci-theme-design` 会无条件把
-`luci.main.mediaurlbase` 指向 `/luci-static/design`。`/etc/uci-defaults`
-按文件名字母序执行，因此生成 `zz-99-zwrt-aurora` 覆盖层，保证排在最后执行。
+`luci-theme-design` 不再安装。它被 ZWRT 上游写死在两处 `DEVICE_PACKAGES`
+（`pon-onus.mk` 的 `ZTE_ONU_COMMON_PACKAGES`、`routers.mk` 的
+`ZTE_SR1010_COMMON_PACKAGES`），只改 `.config` 会被 `defconfig` 重新拉回，
+因此由 [`scripts/patches/remove-luci-theme-design.patch`](scripts/patches/remove-luci-theme-design.patch)
+移除，同时删掉把默认主题指向 `/luci-static/design` 的 `99-zx279133-theme`。
+实测它在 SR1010 的 squashfs 里占 0.28 MB。
+
+Aurora 的默认主题由 `zz-99-zwrt-aurora` 设置。`/etc/uci-defaults` 按文件名
+字母序执行，`zz-` 前缀保证它排在最后，覆盖上游自带的主题设置。
 
 ## 产物
 

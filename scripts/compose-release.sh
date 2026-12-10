@@ -60,7 +60,7 @@ KVER="${ZWRT_KVER:-unknown}"
   echo "* \`zwrt-kmods-*.tar.gz\` —— 与本次内核编译匹配的全量内核模块仓库"
   echo "* \`public-key.pem\` —— apk 软件包索引签名公钥；旧镜像需放入 \`/etc/apk/keys/\` 才能信任本仓库"
   echo ""
-  echo "默认 LuCI 主题为 Aurora，luci-theme-bootstrap 与 luci-theme-design 保持安装可切换。"
+  echo "默认 LuCI 主题为 Aurora，luci-theme-bootstrap 保持安装可切换（luci-theme-design 已移除）。"
   echo ""
   echo "\`\`\`"
   ls -l "$ASSETS" | tail -n +2
