@@ -1,0 +1,226 @@
+CONFIG_TARGET_zte=y
+CONFIG_TARGET_zte_zx279133=y
+CONFIG_TARGET_MULTI_PROFILE=y
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_cmdc_hx5-9salite=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_cmdc_hx5-9salite="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_skyworth_sk-d840n=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_skyworth_sk-d840n="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_skyworth_sk-d849n-cu=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_skyworth_sk-d849n-cu="luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_star_sg350h=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_star_sg350h="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7005mv3="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005tv3=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7005tv3="luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7015tv3=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7015tv3="luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7015uv3b=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7015uv3b="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615uv3b=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7615uv3b="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615av5=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615av5="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615v2=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615v2="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7715v5=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7715v5="luci-app-lucky lucky"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_zxslc-sr1010=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn"
+CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_zxslc-sr1010-max=y
+CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010-max="luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn luci-app-samba4 luci-i18n-samba4-zh-cn luci-app-lucky lucky"
+CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+CONFIG_GNUTLS_ALPN=y
+CONFIG_GNUTLS_ANON=y
+CONFIG_GNUTLS_DTLS_SRTP=y
+CONFIG_GNUTLS_HEARTBEAT=y
+CONFIG_GNUTLS_OCSP=y
+CONFIG_GNUTLS_PSK=y
+CONFIG_IMAGEOPT=y
+CONFIG_LIBCURL_COOKIES=y
+CONFIG_LIBCURL_CRYPTO_AUTH=y
+CONFIG_LIBCURL_FILE=y
+CONFIG_LIBCURL_FTP=y
+CONFIG_LIBCURL_HTTP=y
+CONFIG_LIBCURL_HTTP2=y
+CONFIG_LIBCURL_HTTP_AUTH=y
+CONFIG_LIBCURL_OPENSSL=y
+CONFIG_LIBCURL_PROXY=y
+CONFIG_LIBCURL_TFTP=y
+CONFIG_LIBCURL_THREADED_RESOLVER=y
+CONFIG_LIBCURL_UNIX_SOCKETS=y
+CONFIG_LIBCURL_ZLIB=y
+CONFIG_PACKAGE_attr=m
+CONFIG_PACKAGE_avahi-dbus-daemon=m
+CONFIG_PACKAGE_blkid=y
+CONFIG_PACKAGE_btrfs-progs=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_dbus=m
+CONFIG_PACKAGE_dosfstools=y
+CONFIG_PACKAGE_e2fsprogs=y
+CONFIG_PACKAGE_exfat-fsck=y
+CONFIG_PACKAGE_exfat-mkfs=y
+# CONFIG_PACKAGE_firewall is not set
+CONFIG_PACKAGE_firewall4=y
+CONFIG_PACKAGE_fwupdate=y
+CONFIG_PACKAGE_ip-full=y
+# CONFIG_PACKAGE_ip-tiny is not set
+# CONFIG_PACKAGE_iptables-mod-fullconenat is not set
+# CONFIG_PACKAGE_iptables-nft is not set
+CONFIG_PACKAGE_kmod-asn1-decoder=m
+CONFIG_PACKAGE_kmod-crypto-blake2b=y
+CONFIG_PACKAGE_kmod-crypto-xxhash=y
+CONFIG_PACKAGE_kmod-dnsresolver=m
+CONFIG_PACKAGE_kmod-fs-btrfs=y
+CONFIG_PACKAGE_kmod-fs-cifs=m
+CONFIG_PACKAGE_kmod-fs-exfat=y
+CONFIG_PACKAGE_kmod-fs-msdos=y
+CONFIG_PACKAGE_kmod-fs-netfs=m
+CONFIG_PACKAGE_kmod-fs-ntfs3=y
+CONFIG_PACKAGE_kmod-fs-smbfs-common=m
+CONFIG_PACKAGE_kmod-fs-vfat=y
+# CONFIG_PACKAGE_kmod-ipt-fullconenat is not set
+# CONFIG_PACKAGE_kmod-ipt-nat is not set
+CONFIG_PACKAGE_kmod-lib-lzo=y
+CONFIG_PACKAGE_kmod-lib-raid6=y
+CONFIG_PACKAGE_kmod-lib-xor=y
+CONFIG_PACKAGE_kmod-lib-xxhash=y
+CONFIG_PACKAGE_kmod-lib-zstd=y
+CONFIG_PACKAGE_kmod-nf-socket=y
+CONFIG_PACKAGE_kmod-nf-tproxy=y
+CONFIG_PACKAGE_kmod-nft-fib=y
+CONFIG_PACKAGE_kmod-nft-fullcone=y
+CONFIG_PACKAGE_kmod-nft-socket=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_kmod-nls-base=y
+CONFIG_PACKAGE_kmod-nls-cp437=y
+CONFIG_PACKAGE_kmod-nls-cp932=y
+CONFIG_PACKAGE_kmod-nls-cp936=y
+CONFIG_PACKAGE_kmod-nls-cp950=y
+CONFIG_PACKAGE_kmod-nls-iso8859-1=y
+CONFIG_PACKAGE_kmod-nls-ucs2-utils=m
+CONFIG_PACKAGE_kmod-nls-utf8=y
+CONFIG_PACKAGE_kmod-oid-registry=m
+CONFIG_PACKAGE_libattr=y
+CONFIG_PACKAGE_libavahi-client=m
+CONFIG_PACKAGE_libavahi-dbus-support=m
+CONFIG_PACKAGE_libblkid=y
+CONFIG_PACKAGE_libbpf=y
+CONFIG_PACKAGE_libcap=y
+CONFIG_PACKAGE_libcap-ng=y
+CONFIG_PACKAGE_libcomerr=y
+CONFIG_PACKAGE_libcurl=y
+CONFIG_PACKAGE_libdaemon=m
+CONFIG_PACKAGE_libdbus=m
+CONFIG_PACKAGE_libe2p=y
+CONFIG_PACKAGE_libelf=y
+CONFIG_PACKAGE_libexpat=m
+CONFIG_PACKAGE_libext2fs=y
+CONFIG_PACKAGE_libgnutls=m
+# CONFIG_PACKAGE_libip4tc is not set
+# CONFIG_PACKAGE_libip6tc is not set
+# CONFIG_PACKAGE_libiptext is not set
+# CONFIG_PACKAGE_libiptext-nft is not set
+# CONFIG_PACKAGE_libiptext6 is not set
+CONFIG_PACKAGE_liblua=y
+CONFIG_PACKAGE_liblucihttp-lua=y
+CONFIG_PACKAGE_liblzo=y
+CONFIG_PACKAGE_libmount=y
+CONFIG_PACKAGE_libncurses=y
+CONFIG_PACKAGE_libnghttp2=y
+CONFIG_PACKAGE_libparted=y
+CONFIG_PACKAGE_libpopt=m
+CONFIG_PACKAGE_libpthread=y
+CONFIG_PACKAGE_libreadline=y
+CONFIG_PACKAGE_librt=y
+CONFIG_PACKAGE_libsmartcols=y
+CONFIG_PACKAGE_libss=y
+CONFIG_PACKAGE_libstdcpp=y
+CONFIG_PACKAGE_libtasn1=m
+CONFIG_PACKAGE_libtirpc=m
+CONFIG_PACKAGE_libubus-lua=y
+CONFIG_PACKAGE_libuci-lua=m
+CONFIG_PACKAGE_liburing=m
+CONFIG_PACKAGE_libuuid=y
+CONFIG_PACKAGE_libuv=y
+CONFIG_PACKAGE_libwebsockets-full=y
+# CONFIG_PACKAGE_libxtables is not set
+CONFIG_PACKAGE_lsblk=y
+CONFIG_PACKAGE_lua=y
+CONFIG_PACKAGE_luci-app-aurora-config=y
+CONFIG_PACKAGE_luci-app-cifs-mount=m
+CONFIG_PACKAGE_luci-app-diskman=y
+CONFIG_PACKAGE_luci-app-diskman_INCLUDE_btrfs_progs=y
+CONFIG_PACKAGE_luci-app-diskman_INCLUDE_lsblk=y
+CONFIG_PACKAGE_luci-app-fwupdate=y
+CONFIG_PACKAGE_luci-app-lucky=m
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Haproxy is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Server is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Simple_Obfs is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SmartDNS is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_V2ray_Geoview is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_V2ray_Plugin is not set
+# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray is not set
+CONFIG_PACKAGE_luci-app-prism=y
+CONFIG_PACKAGE_luci-app-ramfree=y
+# CONFIG_PACKAGE_luci-app-rclone_INCLUDE_rclone-ng is not set
+# CONFIG_PACKAGE_luci-app-rclone_INCLUDE_rclone-webui is not set
+CONFIG_PACKAGE_luci-app-samba4=m
+CONFIG_PACKAGE_luci-app-ttyd=y
+CONFIG_PACKAGE_luci-app-upnp=y
+CONFIG_PACKAGE_luci-app-zte-iptv=y
+CONFIG_PACKAGE_luci-compat=y
+CONFIG_PACKAGE_luci-i18n-aurora-config-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-cifs-mount-zh-cn=m
+CONFIG_PACKAGE_luci-i18n-diskman-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-fwupdate-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-lucky-zh-cn=m
+CONFIG_PACKAGE_luci-i18n-ramfree-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-samba4-zh-cn=m
+CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
+CONFIG_PACKAGE_luci-lib-base=y
+CONFIG_PACKAGE_luci-lib-ip=y
+CONFIG_PACKAGE_luci-lib-jsonc=y
+CONFIG_PACKAGE_luci-lib-nixio=y
+CONFIG_PACKAGE_luci-lua-runtime=y
+CONFIG_PACKAGE_luci-theme-aurora=y
+CONFIG_PACKAGE_lucky=m
+CONFIG_PACKAGE_miniupnpd-nftables=y
+CONFIG_PACKAGE_parted=y
+CONFIG_PACKAGE_samba4-libs=m
+CONFIG_PACKAGE_samba4-server=m
+CONFIG_PACKAGE_smartmontools=y
+CONFIG_PACKAGE_terminfo=y
+CONFIG_PACKAGE_ttyd=y
+CONFIG_PACKAGE_ucode-mod-lua=y
+CONFIG_PACKAGE_wsdd2=m
+# CONFIG_PACKAGE_xtables-nft is not set
+CONFIG_PACKAGE_zte-iptv-msd=y
+CONFIG_PACKAGE_zte-iptv-omcproxy=y
+CONFIG_PARTED_READLINE=y
+CONFIG_SAMBA4_SERVER_AVAHI=y
+CONFIG_SAMBA4_SERVER_NETBIOS=y
+CONFIG_SAMBA4_SERVER_VFS=y
+CONFIG_SAMBA4_SERVER_WSDD2=y
+CONFIG_TARGET_ALL_PROFILES=y
+CONFIG_VERSIONOPT=y
+CONFIG_VERSION_BUG_URL=""
+CONFIG_VERSION_CODE=""
+CONFIG_VERSION_CODE_FILENAMES=y
+CONFIG_VERSION_DIST="ZWRT"
+CONFIG_VERSION_FILENAMES=y
+CONFIG_VERSION_FIRMWARE_URL=""
+CONFIG_VERSION_HOME_URL=""
+CONFIG_VERSION_HWREV=""
+CONFIG_VERSION_MANUFACTURER=""
+CONFIG_VERSION_MANUFACTURER_URL=""
+CONFIG_VERSION_NUMBER="Weekly 20261211 7e5ef9d"
+CONFIG_VERSION_PRODUCT=""
+CONFIG_VERSION_REPO="https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT"
+CONFIG_VERSION_SUPPORT_URL=""
