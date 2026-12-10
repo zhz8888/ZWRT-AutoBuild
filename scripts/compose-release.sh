@@ -10,8 +10,25 @@ set -euo pipefail
 # CI 之外（本地复现）没有 GITHUB_OUTPUT，直接引用会让 set -u 报错中断。
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 
-mkdir -p "${1:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
-ASSETS="$(cd "$1" && pwd)"
+ASSET_ARG="${1:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
+case "$ASSET_ARG" in
+  /*) ASSET_DIR="$ASSET_ARG" ;;
+  *)  ASSET_DIR="$(pwd)/$ASSET_ARG" ;;
+esac
+mkdir -p "$ASSET_DIR"
+ASSETS="$(cd "$ASSET_DIR" && pwd)"
+
+# 该脚本会递归删除产物目录下的所有子目录，拒绝根目录、当前目录和
+# Git 仓库根目录，避免把工作树当成发布目录。
+if [ "$ASSETS" = "/" ] || [ "$ASSETS" = "$(pwd)" ]; then
+  echo "::error::拒绝使用危险产物目录: $ASSETS"
+  exit 1
+fi
+if repo_top=$(git -C "$ASSETS" rev-parse --show-toplevel 2>/dev/null) \
+   && [ "$ASSETS" = "$repo_top" ]; then
+  echo "::error::拒绝使用 Git 仓库根目录作为产物目录: $ASSETS"
+  exit 1
+fi
 TAG="${2:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
 NAME="${3:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
 
