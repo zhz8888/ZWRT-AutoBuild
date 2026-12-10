@@ -90,13 +90,14 @@
 | `fix-kernel-7.3-crc-paths.patch` | 内核 7.3 把 `lib/` 下代码移进 `crc/` 等子目录，kmod 的 FILES 仍指向旧路径 |
 | `fix-kernel-7.3-netfs-module.patch` | `netfs.ko` 的模块/内置判定与上游不一致，导致 kmod 空依赖 |
 | `fix-kernel-7.3-krb5-module.patch` | 内核 7.3 把 krb5 拆成独立模块，`kmod-fs-nfs-common-rpcsec` 缺依赖 |
-| `fix-luci-missing-buildpackage.patch` | 7 个 luci 包缺 `BuildPackage` 调用，编译阶段直接失败 |
+| `fix-luci-missing-buildpackage.patch` | 6 个 luci 包缺 `BuildPackage` 调用，编译阶段直接失败（原 7 个，其中 1 个已被上游删除） |
 | `fix-distfeeds-target-feed-404.patch` | `distfeeds.list` 里的 target 源在官方站是 404，`apk update` 会整条失败；默认注释掉，只留通用 feed |
+| `remove-luci-theme-design.patch` | 从 `DEVICE_PACKAGES` 移除 design 主题，并删除把默认主题指向它的 uci-defaults |
 
-**跳过前 4 个会导致 `package/kernel/linux` 整体失败，所有机型镜像都产不出来**——
-一个 kmod 的路径错误就能拖垮整次构建。
-
-第 5 个补丁不影响编译，但决定设备装好之后能不能正常用 `apk`。详见
+**跳过前 3 个内核补丁中的任意一个，都会导致 `package/kernel/linux` 整体失败，
+所有机型镜像都产不出来**——一个 kmod 的路径或依赖声明错误就能拖垮整次构建。
+`fix-luci` 被跳过后，镜像打包会因缺少 luci 包失败；`fix-distfeeds` 不影响编译，
+但决定设备装好之后能不能正常用 `apk`。详见
 [官方源可用范围](docs/OFFICIAL-FEED-COMPAT.md)。
 
 ## 编译范围
