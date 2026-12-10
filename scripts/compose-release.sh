@@ -20,7 +20,8 @@ ASSETS="$(cd "$ASSET_DIR" && pwd)"
 
 # 该脚本会递归删除产物目录下的所有子目录，拒绝根目录、当前目录和
 # Git 仓库根目录，避免把工作树当成发布目录。
-if [ "$ASSETS" = "/" ] || [ "$ASSETS" = "$(pwd)" ]; then
+case "$(pwd)/" in "$ASSETS"/*) bad_assets=1 ;; *) bad_assets=0 ;; esac
+if [ "$ASSETS" = "/" ] || [ "$ASSETS" = "$(pwd)" ] || [ "$bad_assets" -eq 1 ]; then
   echo "::error::拒绝使用危险产物目录: $ASSETS"
   exit 1
 fi

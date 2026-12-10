@@ -17,7 +17,9 @@ OUT="$(cd "$OUT_DIR" && pwd)"
 
 # 输出目录必须是专用目录。拒绝根目录、当前目录和 ZWRT 源码树，
 # 否则下面的 rm -rf 会把仓库或系统目录整个删掉。
-if [ "$OUT" = "/" ] || [ "$OUT" = "$CALLER_PWD" ] || [ "$OUT" = "$ROOT" ]; then
+case "$CALLER_PWD/" in "$OUT"/*) bad_out=1 ;; *) bad_out=0 ;; esac
+case "$ROOT/" in "$OUT"/*) bad_out=1 ;; esac
+if [ "$OUT" = "/" ] || [ "$OUT" = "$CALLER_PWD" ] || [ "$OUT" = "$ROOT" ] || [ "$bad_out" -eq 1 ]; then
   echo "::error::拒绝使用危险输出目录: $OUT"
   exit 1
 fi
