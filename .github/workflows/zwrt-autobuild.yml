@@ -566,10 +566,18 @@ jobs:
       # 名称仍按同一时刻的北京时间生成。
       - name: 计算北京时间标签、名称与分支名
         id: stamp
+        env:
+          # 通过环境变量传递用户输入，避免把 workflow_dispatch 文本直接
+          # 插入 run 脚本造成命令替换或引号注入。
+          RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
         run: |
           BJ_TIME="$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)"
-          TAG="${{ github.event.inputs.release_tag }}"
+          TAG="${RELEASE_TAG_INPUT:-}"
           [ -n "$TAG" ] || TAG="CI_${BJ_TIME}"
+          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$'; then
+            echo "::error::release_tag 只能包含字母、数字、点、下划线、斜杠和短横线，且必须以字母或数字开头"
+            exit 1
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "name=CI ${BJ_TIME}" >> "$GITHUB_OUTPUT"
           echo "branch=ci-artifact/$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
