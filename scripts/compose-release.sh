@@ -64,7 +64,7 @@ REF_RESOLVED="${ZWRT_REF_RESOLVED:-${ZWRT_REF:-unknown}}"
 KVER="${ZWRT_KVER:-unknown}"
 
 {
-  echo "由 \`${ZWRT_REPOSITORY}\` 构建。"
+  echo "由 \`${ZWRT_REPOSITORY:-unknown}\` 构建。"
   echo ""
   echo "| 项目 | 值 |"
   echo "| :--- | :--- |"
