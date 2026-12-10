@@ -126,6 +126,29 @@ USB_DEVICES = [
     "zte_g7615v2",
 ]
 
+# ---------------------------------------------------------------------------
+# 不装 lucky 的机型。
+#
+# lucky 与 luci-app-lucky 由 EXTRA_PACKAGES 提供，但只编成 =m（见 main()
+# 里 lucky_pkgs 处注释），装不装由本列表决定。
+#
+# 为什么必须按机型区分，而不是全局 =y 再按机型剔除：
+#   luci-app-lucky 的 LUCI_DEPENDS 写死了 +lucky，apk del lucky 会被依赖
+#   检查拒绝；而 include/image.mk 里是 `-$(apk_target) del ...`，减号让失败
+#   被静默忽略，构建照常往下跑、rootfs 里 lucky 仍在，最后依旧超槽位。
+#
+# 为什么只排除 SR1010（非 Max）：
+#   它是唯一把 rootfs 塞进固定固件槽位的机型 —— sr1010-firmware 走
+#   sr1010-mkfw.py，SLOT_SIZE = 0x2900000（41 MiB），扣掉 8 个坏块预留后
+#   上限 0x27e0000（39.88 MiB）。lucky 是静态链接的 aarch64 单文件，
+#   xz -9e 压缩后体积不变，在 squashfs 里占 13.6 MB（实测含它 23.37 MB、
+#   不含 9.73 MB）。
+#   其余机型（含 SR1010-Max）都走 sysupgrade-tar，rootfs 落在 UBI 卷
+#   （106 MiB 或更大），不受这个槽位限制。
+LUCKY_EXCLUDED_DEVICES = [
+    "zte_zxslc-sr1010",
+]
+
 
 def discover_devices(root: pathlib.Path) -> list[str]:
     """扫描镜像定义目录，收集全部机型 slug。"""
@@ -324,12 +347,31 @@ def main() -> int:
         "CONFIG_PACKAGE_firewall4=y",
     ]
 
-    # 原版主题保持安装，Aurora 通过 uci-defaults 成为默认主题
+    # 只装 Bootstrap，Aurora 通过 uci-defaults 成为默认主题。
+    #
+    # luci-theme-design 不再安装：ZWRT 上游把它写死在两处 DEVICE_PACKAGES
+    # （pon-onus.mk 的 ZTE_ONU_COMMON_PACKAGES、routers.mk 的
+    # ZTE_SR1010_COMMON_PACKAGES），由
+    # scripts/patches/remove-luci-theme-design.patch 移除。这里显式写 =n
+    # 只是把意图记进 .config，真正的移除靠补丁 —— 单写 =n 会被 defconfig
+    # 按 DEVICE_PACKAGES 的依赖重新拉回 =y。
     lines += [
         "CONFIG_PACKAGE_luci-theme-bootstrap=y",
-        "CONFIG_PACKAGE_luci-theme-design=y",
+        "# CONFIG_PACKAGE_luci-theme-design is not set",
     ]
-    lines += [f"CONFIG_PACKAGE_{p}=y" for p in extras]
+    # lucky 一族单独处理：从全局 =y 改成 =m（只编出 .apk），
+    # 再按机型 apk add，这样 SR1010 可以不带它们。
+    #
+    # 为什么不能用「全局 =y + 按机型 -lucky」：luci-app-lucky 的
+    # LUCI_DEPENDS 里写死了 +lucky，lucky 是它的硬依赖。打包时
+    # apk del lucky 会被依赖检查拒绝，而 include/image.mk 里写的是
+    # `-$(apk_target) del ...`，开头的减号把失败静默忽略，构建继续
+    # 往下跑、rootfs 里 lucky 还在，最后仍然超槽位。
+    #
+    # 现在两包都只在包仓库里备好，由 LUCKY_EXCLUDED_DEVICES 决定排除哪些机型。
+    lucky_pkgs = {"luci-app-lucky", "lucky"}
+    lines += [f"CONFIG_PACKAGE_{p}=m" for p in extras if p in lucky_pkgs]
+    lines += [f"CONFIG_PACKAGE_{p}=y" for p in extras if p not in lucky_pkgs]
 
     # 全机型都装的三个语言包及其本体。
     lines += [f"CONFIG_PACKAGE_{p}=y" for p in GLOBAL_LUCI_APPS]
@@ -351,19 +393,30 @@ def main() -> int:
 
     lines += [f"CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_{d}=y" for d in devices]
 
-    # 只给 USB 机型追加 cifs-mount / samba4。这里写的是「附加包」字符串，
-    # include/image.mk 的 DEVICE_EXTRA_PACKAGES 会读它并在打包该机型
-    # rootfs 时 apk add。设备没被本次选中时不写，避免生成无主配置。
-    usb_selected = [d for d in devices if d in USB_DEVICES]
-    for d in usb_selected:
+    # 按机型追加包。这里写的是「附加包」字符串，include/image.mk 的
+    # DEVICE_EXTRA_PACKAGES 会读它，打包该机型 rootfs 时 apk add
+    # （见 include/image.mk 的 mkfs_packages_add）。
+    #
+    #   USB 机型          → cifs-mount / samba4 一簇
+    #   非 LUCKY_EXCLUDED  → lucky 与 luci-app-lucky（两包都只在包仓库里，
+    #                       见 lucky_pkgs 处注释）
+    per_device: dict[str, list[str]] = {}
+    for d in devices:
+        if d in USB_DEVICES:
+            per_device.setdefault(d, []).extend(USB_LUCI_PACKAGES)
+        if d not in LUCKY_EXCLUDED_DEVICES:
+            per_device.setdefault(d, []).extend(["luci-app-lucky", "lucky"])
+    for d, pkgs in per_device.items():
         lines.append(
             "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_%s=\"%s\""
-            % (d, " ".join(USB_LUCI_PACKAGES))
+            % (d, " ".join(pkgs))
         )
 
     skipped = [d for d in USB_DEVICES if d not in devices]
     if skipped:
         print("未选中、跳过 USB 专属包: %s" % " ".join(skipped))
+    if LUCKY_EXCLUDED_DEVICES:
+        print("不装 lucky 的机型: %s" % " ".join(LUCKY_EXCLUDED_DEVICES))
 
     (root / ".config").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

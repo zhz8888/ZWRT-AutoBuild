@@ -16,15 +16,31 @@ make defconfig
 
 rc=0
 
-# 逐个确认额外软件包与两个原版主题仍然被选中
+# 逐个确认额外软件包仍然被选中。
 # EXTRA_PACKAGES 在 CI 里由工作流 env 提供；本地直跑时可能没设，
-# 用 :- 兜底避免 set -u 中断。空值时只校验两个原版主题。
-for pkg in ${EXTRA_PACKAGES:-} luci-theme-bootstrap luci-theme-design; do
+# 用 :- 兜底避免 set -u 中断。空值时只校验 Bootstrap 主题。
+#
+# lucky 与 luci-app-lucky 例外：它们是 =m，单独在下方校验。
+#
+# luci-theme-design 不在校验范围：它已由
+# scripts/patches/remove-luci-theme-design.patch 从 DEVICE_PACKAGES 移除，
+# 这里反过来要求它必须没有被选中（见下方单独校验）。
+for pkg in ${EXTRA_PACKAGES:-} luci-theme-bootstrap; do
+  case "$pkg" in
+    luci-app-lucky|lucky) continue ;;
+  esac
   if ! grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
     echo "::error::CONFIG_PACKAGE_${pkg} 被 defconfig 裁剪掉了（依赖不满足？）"
     rc=1
   fi
 done
+
+# luci-theme-design 必须缺席。若补丁没打上，defconfig 会按 DEVICE_PACKAGES
+# 把它重新拉回 =y，而它占 SR1010 squashfs 0.28 MB、槽位余量本就紧张。
+if grep -qE '^CONFIG_PACKAGE_luci-theme-design=[ym]$' .config; then
+  echo "::error::luci-theme-design 仍被选中；scripts/patches/remove-luci-theme-design.patch 可能没应用"
+  rc=1
+fi
 
 # firewall 与 firewall4 都 PROVIDES:=uci-firewall，而 luci-app-firewall 依赖
 # uci-firewall。两个包同时进仓库时，apk 解析出两个提供者、版本号又对不上
@@ -159,13 +175,50 @@ for pkg in luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn \
   fi
 done
 
-# 按机型追加包：只有带 USB 的机型该有这一行，且内容非空。
+# lucky 一族必须是 m（只编出 .apk 进包仓库），装进哪些机型由
+# CONFIG_TARGET_DEVICE_PACKAGES_* 决定。
+# 不能用 =y：=y 会进所有机型共用的 root.orig-<board>，而 luci-app-lucky
+# 硬依赖 lucky，按机型 apk del 会被依赖检查拒绝（且被 image.mk 的
+# `-$(apk_target) del` 静默忽略），SR1010 的 41 MiB 槽位必然超限。
+for pkg in luci-app-lucky lucky; do
+  if ! grep -q "^CONFIG_PACKAGE_${pkg}=m$" .config; then
+    echo "::error::CONFIG_PACKAGE_${pkg} 不是 m；=y 会让 SR1010 超槽位"
+    rc=1
+  fi
+done
+
+# 按机型追加/移除包：只有带 USB 的机型该有 cifs-mount/samba4，
+# 非 LUCKY_EXCLUDED 的机型该有 lucky。
 usb_extra=$(grep -c '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_.*=".*"' .config || true)
 if [ "${usb_extra:-0}" -eq 0 ]; then
-  echo "::error::没有任何机型被追加 USB 专属包，cifs-mount/samba4 不会进镜像"
+  echo "::error::没有任何机型被追加专属包"
   rc=1
 else
-  echo "已为 ${usb_extra} 个 USB 机型追加专属包"
+  echo "已为 ${usb_extra} 个机型追加按机型包配置"
+fi
+
+# SR1010（非 Max）必须**不带** lucky：它的 rootfs 要塞进 41 MiB 固件槽位，
+# lucky 静态二进制占 13.6 MB 且 xz 压不动。
+sr1010_line=$(grep '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010="' .config || true)
+if [ -z "$sr1010_line" ]; then
+  echo "::error::SR1010 没有按机型包配置行；lucky 会进镜像并超出 41 MiB 槽位"
+  rc=1
+else
+  if grep -q 'lucky' <<< "$sr1010_line"; then
+    echo "::error::SR1010 的按机型包配置里出现 lucky，镜像将超出 41 MiB 槽位"
+    rc=1
+  fi
+  if ! grep -q 'luci-app-cifs-mount' <<< "$sr1010_line"; then
+    echo "::error::SR1010 是 USB 机型，按机型包配置里应有 luci-app-cifs-mount"
+    rc=1
+  fi
+fi
+
+# SR1010-Max 走 sysupgrade-tar（rootfs 在 106 MiB UBI 卷），应当带 lucky。
+sr1010max_line=$(grep '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr1010-max="' .config || true)
+if [ -n "$sr1010max_line" ] && ! grep -q 'lucky' <<< "$sr1010max_line"; then
+  echo "::error::SR1010-Max 应当带 lucky；它走 UBI 卷，不受 41 MiB 槽位限制"
+  rc=1
 fi
 
 exit ${rc}

@@ -88,9 +88,12 @@ bash scripts/prepare-tree.sh zwrt
 bash scripts/aurora-default-theme.sh zwrt
 ```
 
-生成 `files/etc/uci-defaults/zz-99-zwrt-aurora`。`luci-theme-design` 自带的
-`30_luci-theme-design` 会无条件把主题指回 design，而 uci-defaults 按文件名
-字母序执行，所以用 `zz-` 前缀保证本脚本排在最后。
+生成 `files/etc/uci-defaults/zz-99-zwrt-aurora`，把默认主题设为 Aurora。
+uci-defaults 按文件名字母序执行，`zz-` 前缀保证它排在最后，覆盖上游自带的
+主题设置。
+
+`luci-theme-design` 已由第 4 步的补丁从 `DEVICE_PACKAGES` 移除，镜像里只有
+`luci-theme-bootstrap` 与 `luci-theme-aurora` 两套主题。
 
 ### 4. 应用上游修正补丁
 
@@ -98,9 +101,14 @@ bash scripts/aurora-default-theme.sh zwrt
 bash scripts/apply-patches.sh zwrt
 ```
 
-`scripts/patches/` 下的补丁修正 ZWRT 上游未跟进内核 7.3 目录调整导致的
-kmod 打包失败。**跳过这一步会导致整个 `package/kernel/linux` 失败，
-所有机型镜像都产不出来**——一个 kmod 拖垮整次构建。
+`scripts/patches/` 下的补丁修正两类问题：
+
+- **内核 7.3 目录调整**：ZWRT 的 kmod 定义仍指向 `lib/` 旧路径，
+  **跳过这一步会导致整个 `package/kernel/linux` 失败，所有机型镜像都产不出来**
+  ——一个 kmod 拖垮整次构建。
+- **移除 `luci-theme-design`**：它被写死在 `DEVICE_PACKAGES` 里，只改 `.config`
+  会被 `defconfig` 拉回。补丁同时删掉把默认主题指向 design 的
+  `99-zx279133-theme`。
 
 补丁脚本是幂等的：已应用则跳过，上游改动导致冲突则明确报错而非静默跳过。
 
@@ -140,7 +148,7 @@ bash scripts/validate-config.sh zwrt
 该脚本做四件事：
 
 1. `make defconfig` 展开完整配置
-2. 确认 `EXTRA_PACKAGES` 与两个原版主题没被依赖裁剪
+2. 确认 `EXTRA_PACKAGES` 没被依赖裁剪，且 `luci-theme-design` 确实缺席
 3. 确认防火墙只有 `firewall4`（`firewall` 与 `firewall4` 都
    `PROVIDES:=uci-firewall`，同时存在会让镜像打包报冲突）
 4. 清理 defconfig 展开出的孤立子选项，再跑一次 defconfig 确认不回弹

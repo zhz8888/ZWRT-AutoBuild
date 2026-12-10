@@ -1,0 +1,74 @@
+从 DEVICE_PACKAGES 中移除 luci-theme-design，只保留 Bootstrap 与 Aurora。
+
+ZWRT 上游把 luci-theme-design 写死在两处 DEVICE_PACKAGES 里：
+  target/linux/zte/image/pon-onus.mk   ZTE_ONU_COMMON_PACKAGES
+  target/linux/zte/image/routers.mk    ZTE_SR1010_COMMON_PACKAGES
+因此只改 .config 的 CONFIG_PACKAGE_luci-theme-design=n 无效，
+defconfig 会因 DEVICE_PACKAGES 依赖再次把它拉回 =y。
+
+去掉它的原因：本仓库默认主题是 Aurora（见 scripts/aurora-default-theme.sh），
+Design 只是备用。实测它在 SR1010 的 squashfs 里占 0.28 MB，而 SR1010 的
+41 MiB 固件槽位（sr1010-mkfw.py 的 SLOT_SIZE = 0x2900000）余量紧张。
+
+同时删除 99-zx279133-theme：该脚本的唯一作用是把默认主题指向
+/luci-static/design，包被移除后它只剩一条永远走不到的迁移分支。
+98-sr1010-defaults 里提到它的注释同步改为 zz-99-zwrt-aurora。
+
+diff --git a/target/linux/zte/image/pon-onus.mk b/target/linux/zte/image/pon-onus.mk
+index def2a48..85ff478 100644
+--- a/target/linux/zte/image/pon-onus.mk
++++ b/target/linux/zte/image/pon-onus.mk
+@@ -30,7 +30,7 @@ ZTE_ONU_COMMON_PACKAGES := \
+ 	dnsmasq-full ip-full ip-bridge mdio-tools i2c-tools \
+ 	firewall4 nftables-json \
+ 	kmod-usb-ledtrig-usbport \
+-	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap luci-theme-design \
++	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap \
+ 	luci-proto-ipv6 luci-proto-ppp ppp ppp-mod-pppoe \
+ 	odhcp6c odhcpd-ipv6only \
+ 	dropbear uhttpd uhttpd-mod-ubus openssh-sftp-server \
+diff --git a/target/linux/zte/image/routers.mk b/target/linux/zte/image/routers.mk
+index 39ec062..4f6fde7 100644
+--- a/target/linux/zte/image/routers.mk
++++ b/target/linux/zte/image/routers.mk
+@@ -10,7 +10,7 @@ ZTE_SR1010_COMMON_PACKAGES := \
+ 	kmod-gpio-button-hotplug kmod-zte-rtl8372n \
+ 	kmod-usb-core kmod-usb-storage kmod-usb-storage-uas kmod-loop \
+ 	dnsmasq-full ip-full firewall4 nftables-json iperf3 \
+-	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap luci-theme-design \
++	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap \
+ 	luci-proto-ipv6 luci-proto-ppp ppp ppp-mod-pppoe \
+ 	odhcp6c odhcpd-ipv6only \
+ 	uhttpd uhttpd-mod-ubus openssh-sftp-server \
+diff --git a/target/linux/zte/zx279133/base-files/etc/uci-defaults/98-sr1010-defaults b/target/linux/zte/zx279133/base-files/etc/uci-defaults/98-sr1010-defaults
+index 94f8ee5..dd0334a 100755
+--- a/target/linux/zte/zx279133/base-files/etc/uci-defaults/98-sr1010-defaults
++++ b/target/linux/zte/zx279133/base-files/etc/uci-defaults/98-sr1010-defaults
+@@ -7,7 +7,7 @@
+ 
+ [ "$(uci -q get system.@system[0].sr1010_defaults)" = 1 ] && exit 0
+ 
+-# Chinese interface and Beijing time (theme is selected by 99-zx279133-theme).
++# Chinese interface and Beijing time (theme is selected by zz-99-zwrt-aurora).
+ uci -q set system.@system[0].timezone='CST-8'
+ uci -q set system.@system[0].zonename='Asia/Shanghai'
+ uci -q set luci.main.lang='zh_cn'
+diff --git a/target/linux/zte/zx279133/base-files/etc/uci-defaults/99-zx279133-theme b/target/linux/zte/zx279133/base-files/etc/uci-defaults/99-zx279133-theme
+deleted file mode 100644
+index 908a267..0000000
+--- a/target/linux/zte/zx279133/base-files/etc/uci-defaults/99-zx279133-theme
++++ /dev/null
+@@ -1,13 +0,0 @@
+-#!/bin/sh
+-# Fresh installs use Design. Migrate the previous board-default Bootstrap once,
+-# while preserving another theme selected by the user across upgrades.
+-marker="$(uci -q get luci.main.zx279133_theme)"
+-[ "$marker" = design-v1 ] && exit 0
+-uci -q get luci.themes.Design >/dev/null || exit 0
+-current="$(uci -q get luci.main.mediaurlbase)"
+-if [ -z "$marker" ] || { [ "$marker" = 1 ] && [ "$current" = /luci-static/bootstrap ]; }; then
+-	uci -q set luci.main.mediaurlbase=/luci-static/design
+-fi
+-uci -q set luci.main.zx279133_theme=design-v1
+-uci -q commit luci
+-exit 0
