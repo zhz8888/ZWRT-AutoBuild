@@ -49,7 +49,8 @@ BIN="$ROOT/bin/targets/zte/zx279133"
 has_kernel=0
 has_image=0
 [ -d "$BIN/packages" ] && ls "$BIN/packages"/kernel-*.apk >/dev/null 2>&1 && has_kernel=1
-if [ -d "$BIN" ] && ls "$BIN"/*.bin "$BIN"/*.itb >/dev/null 2>&1; then
+if [ -d "$BIN" ] && [ -n "$(find "$BIN" -maxdepth 1 -type f \
+  \( -name '*.bin' -o -name '*.itb' -o -name '*.tar' \) -print -quit)" ]; then
   has_image=1
 fi
 
