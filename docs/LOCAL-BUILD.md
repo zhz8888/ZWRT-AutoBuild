@@ -99,6 +99,7 @@ uci-defaults 按文件名字母序执行，`zz-` 前缀保证它排在最后，�
 
 ```bash
 bash scripts/apply-patches.sh zwrt
+bash scripts/install-firmware-signing-key.sh zwrt
 ```
 
 `scripts/patches/` 下的补丁修正内核 7.3 路径与模块声明、luci 缺少
@@ -110,6 +111,10 @@ bash scripts/apply-patches.sh zwrt
 - **移除 `luci-theme-design`**：它被写死在 `DEVICE_PACKAGES` 里，只改 `.config`
   会被 `defconfig` 拉回。补丁同时删掉把默认主题指向 design 的
   `99-zx279133-theme`。
+- **固件在线升级验签**：`fix-fwupdate-verify-signed-releases.patch` 让 `fwupdate`
+  依赖 `usign`，按内置 Ed25519 公钥验证签名清单与 `profiles.json`，并按本机板名
+  选择镜像。紧随其后的铺设脚本把仓库公钥写入 `fwupdate` 包；公钥内容单独存放，
+  轮换时只需替换 `keys/firmware-signing.pub`，不必重写补丁。
 
 补丁脚本是幂等的：已应用则跳过，上游改动导致冲突则明确报错而非静默跳过。
 
@@ -146,13 +151,14 @@ export ZWRT_DEVICES="<gen-config 打印出的机型列表>"
 bash scripts/validate-config.sh zwrt
 ```
 
-该脚本做四件事：
+该脚本做以下校验与整理：
 
 1. `make defconfig` 展开完整配置
 2. 确认 `EXTRA_PACKAGES` 没被依赖裁剪，且 `luci-theme-design` 确实缺席
-3. 确认防火墙只有 `firewall4`（`firewall` 与 `firewall4` 都
+3. 确认 `usign` 被选中且 `fwupdate` 的内嵌公钥已经铺设
+4. 确认防火墙只有 `firewall4`（`firewall` 与 `firewall4` 都
    `PROVIDES:=uci-firewall`，同时存在会让镜像打包报冲突）
-4. 清理 defconfig 展开出的孤立子选项，再跑一次 defconfig 确认不回弹
+5. 清理 defconfig 展开出的孤立子选项，再跑一次 defconfig 确认不回弹
 
 `ZWRT_DEVICES` 在 CI 里由 `gen-config.py` 写入 `$GITHUB_ENV`；本地不设时
 脚本会退化为只报告实际启用的机型数，不会失败。
@@ -216,6 +222,25 @@ bash scripts/pack-packages.sh zwrt dist
 
 `pack-packages.sh` 产出两种形态：Release 用的 `tar.gz` 压缩包（内部结构与
 OpenWrt 软件源一致），以及 ci-artifact 分支用的原始 `.apk`。
+
+### 10. 签名与验证发布（本地）
+
+仅打包而不发布时不会自动签名。需要模拟发布时，使用独立的固件私钥
+（不要把私钥写进仓库或带进构建缓存）：
+
+```bash
+export USIGN="$PWD/tools/usign/usign"
+bash scripts/build-usign-host.sh "$USIGN"
+# FIRMWARE_SIGN_KEY 是 usign 私钥文件全文；示例读取仓库内被忽略的 .keys/（权限 0600）。
+FIRMWARE_SIGN_KEY="$(cat .keys/firmware-signing.key)" \
+  bash scripts/sign-release.sh out/release-assets
+bash scripts/verify-release.sh out/release-assets
+```
+
+验签必须使用仓库固定的 [公钥](../keys/firmware-signing.pub)，不能使用与发布包
+放在一起的任意公钥。构建验收时还应在产出的 rootfs 中确认 `/usr/bin/usign`、
+`/etc/fwupdate/firmware-signing.pub` 与新 `fwupdate` 均存在，且 `/etc/apk/keys`
+下的 apk P-256 公钥没有被误当作固件发布公钥。
 
 ---
 

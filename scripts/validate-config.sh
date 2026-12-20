@@ -42,6 +42,18 @@ if grep -qE '^CONFIG_PACKAGE_luci-theme-design=[ym]$' .config; then
   rc=1
 fi
 
+# 固件在线更新必须内置 usign 与固定验签公钥。补丁会给 fwupdate 增加
+# +usign 依赖并安装公钥；如果配置裁剪或铺设脚本漏跑，在这里直接拦住，
+# 避免产出无法验证签名、或悄悄沿用旧公钥的固件。
+if ! grep -q '^CONFIG_PACKAGE_usign=y$' .config; then
+  echo "::error::CONFIG_PACKAGE_usign 未选中；fwupdate 依赖或固件签名补丁未生效"
+  rc=1
+fi
+if [ ! -s "$ROOT/package/utils/fwupdate/files/firmware-signing.pub" ]; then
+  echo "::error::fwupdate 包缺少内嵌固件验签公钥；请先运行 scripts/install-firmware-signing-key.sh"
+  rc=1
+fi
+
 # firewall 与 firewall4 都 PROVIDES:=uci-firewall，而 luci-app-firewall 依赖
 # uci-firewall。两个包同时进仓库时，apk 解析出两个提供者、版本号又对不上
 # （firewall 2025-10-03 / firewall4 2025-03-17），镜像打包阶段会直接报

@@ -1,0 +1,587 @@
+diff --git a/package/utils/fwupdate/Makefile b/package/utils/fwupdate/Makefile
+index dde6359..9e827e9 100644
+--- a/package/utils/fwupdate/Makefile
++++ b/package/utils/fwupdate/Makefile
+@@ -11,14 +11,14 @@ define Package/fwupdate
+   SECTION:=utils
+   CATEGORY:=Utilities
+   TITLE:=Firmware updates from GitHub releases
+-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-math +ucode-mod-uci +curl +ca-bundle
++  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-math +ucode-mod-uci +curl +ca-bundle +usign
+   PKGARCH:=all
+ endef
+ 
+ define Package/fwupdate/description
+-  Checks the GitHub releases of the firmware once a day and installs a newer
+-  image with sysupgrade. A release is recognised by the revision at the end of
+-  its image name, for example sr1010-owrt-r38035-d301503f3e.bin.
++  Checks the signed GitHub releases of the firmware once a day and installs a
++  newer image with sysupgrade. Every release manifest, profiles.json and image
++  is verified with the Ed25519 public key embedded in /etc/fwupdate.
+ endef
+ 
+ define Package/fwupdate/conffiles
+@@ -29,10 +29,12 @@ define Build/Compile
+ endef
+ 
+ define Package/fwupdate/install
+-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config
++	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config $(1)/etc/fwupdate $(1)/etc/uci-defaults
+ 	$(INSTALL_BIN) ./files/fwupdate.uc $(1)/usr/sbin/fwupdate
+ 	$(INSTALL_BIN) ./files/fwupdate.init $(1)/etc/init.d/fwupdate
+ 	$(INSTALL_CONF) ./files/fwupdate.config $(1)/etc/config/fwupdate
++	$(INSTALL_DATA) ./files/firmware-signing.pub $(1)/etc/fwupdate/firmware-signing.pub
++	$(INSTALL_BIN) ./files/fwupdate-migrate $(1)/etc/uci-defaults/95_fwupdate_signed_repo
+ endef
+ 
+ $(eval $(call BuildPackage,fwupdate))
+diff --git a/package/utils/fwupdate/files/fwupdate-migrate b/package/utils/fwupdate/files/fwupdate-migrate
+new file mode 100644
+index 0000000..e36c731
+--- /dev/null
++++ b/package/utils/fwupdate/files/fwupdate-migrate
+@@ -0,0 +1,10 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++# 旧版 fwupdate 的默认仓库 cnjn/immortalwrt 会作为 conffile 跨版本保留，
++# 但只有本仓库的签名发布内置了信任公钥。首次启动时迁移旧默认值，不影响自定义仓库。
++
++[ "$(uci -q get fwupdate.main.repo)" = "cnjn/immortalwrt" ] || exit 0
++
++uci -q set fwupdate.main.repo='zhz8888/ZWRT-AutoBuild'
++uci -q commit fwupdate
++exit 0
+diff --git a/package/utils/fwupdate/files/fwupdate.config b/package/utils/fwupdate/files/fwupdate.config
+index 80e6738..9d46e0d 100644
+--- a/package/utils/fwupdate/files/fwupdate.config
++++ b/package/utils/fwupdate/files/fwupdate.config
+@@ -1,6 +1,6 @@
+ config fwupdate 'main'
+ 	option auto_check '1'
+-	option repo 'cnjn/immortalwrt'
++	option repo 'zhz8888/ZWRT-AutoBuild'
+ 	# Prefix for the image download, e.g. 'https://ghfast.top/'
+ 	#option mirror ''
+ 	# HTTP proxy for curl, e.g. 'http://192.168.5.2:7890'
+diff --git a/package/utils/fwupdate/files/fwupdate.uc b/package/utils/fwupdate/files/fwupdate.uc
+index 87508a8..12ff5c1 100755
+--- a/package/utils/fwupdate/files/fwupdate.uc
++++ b/package/utils/fwupdate/files/fwupdate.uc
+@@ -4,10 +4,14 @@
+ // Look for a newer firmware among the GitHub releases of this build and
+ // install it.
+ //
+-// A release is recognised by its image, whose name ends in the revision the
+-// build reports in DISTRIB_REVISION, for example sr1010-owrt-r38035-d301503f3e.bin.
+-// The number after the "r" counts the commits of the tree, so a larger number
+-// is a newer firmware; the tag and the title of the release are free text.
++// 本版本面向 ZWRT AutoBuild 的签名发布：每个发布必须包含
++// sha256sums.txt、sha256sums.txt.sig 与 profiles.json。下载任何镜像前，
++// 先用镜像内置的 Ed25519 公钥验证清单签名，再按签名清单中的 SHA-256
++// 校验 profiles.json 与目标镜像。签名缺失、无效、设备不匹配或哈希不符
++// 一律拒绝下载、安装，不回退到未签名更新。
++//
++// 固件版本来自 DISTRIB_RELEASE，格式为 Weekly YYYYMMDD <短哈希>；
++// 发布版本取自已签名的 profiles.json。标签与 Release 标题只用于展示。
+ //
+ //   fwupdate status              what is known, as JSON
+ //   fwupdate check               ask GitHub for the latest release
+@@ -28,7 +32,16 @@ const STATE_DIR = '/tmp/fwupdate';
+ const CHECK_FILE = STATE_DIR + '/check.json';
+ const DOWNLOAD_FILE = STATE_DIR + '/download.json';
+ const IMAGE = STATE_DIR + '/firmware.bin';
+-const DEFAULT_REPO = 'cnjn/immortalwrt';
++const DEFAULT_REPO = 'zhz8888/ZWRT-AutoBuild';
++const LEGACY_DEFAULT_REPO = 'cnjn/immortalwrt';
++const TRUSTED_KEY = '/etc/fwupdate/firmware-signing.pub';
++const USIGN = '/usr/bin/usign';
++const MANIFEST_ASSET = 'sha256sums.txt';
++const SIGNATURE_ASSET = 'sha256sums.txt.sig';
++const PROFILES_ASSET = 'profiles.json';
++const META_MANIFEST = STATE_DIR + '/release-sha256sums.txt';
++const META_SIGNATURE = META_MANIFEST + '.sig';
++const META_PROFILES = STATE_DIR + '/release-profiles.json';
+ const CHECK_INTERVAL = 86400;
+ const RETRY_INTERVAL = 3600;
+ 
+@@ -38,7 +51,8 @@ function config() {
+ 
+ 	return {
+ 		auto_check: s.auto_check != '0',
+-		repo: s.repo || DEFAULT_REPO,
++		// 旧镜像的 conffile 可能保留着上游默认 cnjn/immortalwrt；升级后按新默认处理。
++		repo: (s.repo && s.repo != LEGACY_DEFAULT_REPO) ? s.repo : DEFAULT_REPO,
+ 		api_url: s.api_url,
+ 		mirror: s.mirror,
+ 		proxy: s.proxy,
+@@ -46,13 +60,19 @@ function config() {
+ 	};
+ }
+ 
++// 把固件或发布版本串解析成可比较的构建号（日期）与提交短哈希。
+ function parse_revision(rev) {
+-	let m = match(rev, /^r([0-9]+)(\+([0-9]+))?-([0-9a-f]+)$/);
++	let m = match(rev || '', /^Weekly ([0-9]{8}) ([0-9a-f]{7,40})$/);
+ 
+-	if (!m)
+-		return null;
++	if (m)
++		return { revision: sprintf('Weekly %s %s', m[1], m[2]), count: +m[1], hash: m[2] };
+ 
+-	return { revision: rev, count: +m[1] + +(m[3] ?? 0), hash: m[4] };
++	// 仅用于读取旧版遗留状态或老固件的 DISTRIB_REVISION。
++	m = match(rev || '', /^r([0-9]+)(\+([0-9]+))?-([0-9a-f]+)$/);
++	if (m)
++		return { revision: rev, count: +m[1] + +(m[3] ?? 0), hash: m[4] };
++
++	return null;
+ }
+ 
+ function read_json(path) {
+@@ -84,7 +104,7 @@ function running_firmware() {
+ 	let fw = {};
+ 
+ 	for (let line in split(fs.readfile('/etc/openwrt_release') || '', '\n')) {
+-		let m = match(line, /^(DISTRIB_[A-Z]+)='(.*)'$/);
++		let m = match(line, /^(DISTRIB_[A-Z0-9_]+)='(.*)'$/);
+ 
+ 		if (m)
+ 			fw[m[1]] = m[2];
+@@ -92,11 +112,17 @@ function running_firmware() {
+ 
+ 	return {
+ 		description: fw.DISTRIB_DESCRIPTION,
++		release: fw.DISTRIB_RELEASE,
++		target: fw.DISTRIB_TARGET,
+ 		revision: fw.DISTRIB_REVISION,
+-		parsed: parse_revision(fw.DISTRIB_REVISION)
++		parsed: parse_revision(fw.DISTRIB_RELEASE) || parse_revision(fw.DISTRIB_REVISION)
+ 	};
+ }
+ 
++function current_board() {
++	return trim(fs.readfile('/tmp/sysinfo/board_name') || '');
++}
++
+ // curl with the configured proxy; the last line it complains with is the error.
+ function curl(cfg, args) {
+ 	let errfile = STATE_DIR + '/curl.err';
+@@ -122,27 +148,249 @@ function curl(cfg, args) {
+ 	return err;
+ }
+ 
+-function release_image(rel) {
+-	for (let a in rel.assets || []) {
+-		let m = match(a.name, /-(r[0-9]+(\+[0-9]+)?-[0-9a-f]+)\.bin$/);
++function release_asset(rel, name) {
++	for (let asset in rel?.assets || [])
++		if (asset.name == name)
++			return asset;
++
++	return null;
++}
++
++// 从已签名的 sha256sums.txt 中取指定文件名的 SHA-256，同名冲突视为无效。
++function manifest_hash(manifest, want) {
++	let found = null;
++
++	for (let line in split(manifest || '', '\n')) {
++		let m = match(trim(line), /^([0-9a-f]{64}) [ *](.+)$/);
+ 
+ 		if (!m)
+ 			continue;
+ 
+-		let sha256 = match(a.digest || '', /^sha256:([0-9a-f]{64})$/);
++		let parts = split(m[2], '/');
++		let name = parts[length(parts) - 1];
+ 
+-		return {
+-			name: a.name,
+-			url: a.browser_download_url,
+-			size: a.size,
+-			sha256: sha256 ? sha256[1] : null,
+-			parsed: parse_revision(m[1])
+-		};
++		if (name != want)
++			continue;
++
++		if (found && found != m[1])
++			return null;
++
++		found = m[1];
+ 	}
+ 
++	return found;
++}
++
++function verify_release_signature(manifest, signature) {
++	if (!fs.access(USIGN))
++		return '镜像缺少 /usr/bin/usign，无法验证固件签名';
++
++	if (!fs.access(TRUSTED_KEY))
++		return '镜像缺少内置固件验签公钥';
++
++	if (system([ USIGN, '-q', '-V', '-m', manifest, '-p', TRUSTED_KEY, '-x', signature ]) != 0)
++		return '固件发布清单的 Ed25519 签名无效';
++
+ 	return null;
+ }
+ 
++// 只从已签名 profiles.json 选择适用于本机且能在线写入的 squashfs sysupgrade 镜像。
++function select_signed_image(profiles, target, board) {
++	let found = null;
++	let slug = null;
++
++	if (type(profiles) != 'object' || type(profiles.profiles) != 'object')
++		return { error: '固件发布的 profiles.json 格式无效' };
++
++	if (target && profiles.target && profiles.target != target)
++		return { error: sprintf('发布目标 %s 与本机 %s 不匹配', profiles.target, target) };
++
++	if (!board)
++		return { error: '无法读取 /tmp/sysinfo/board_name，拒绝选择固件' };
++
++	for (let name, p in profiles.profiles) {
++		for (let dev in p?.supported_devices || []) {
++			if (dev == board) {
++				found = p;
++				slug = name;
++				break;
++			}
++		}
++		if (found)
++			break;
++	}
++
++	if (!found)
++		return { error: sprintf('本机 %s 不在已签名发布的支持列表中', board) };
++
++	let image = null;
++
++	for (let img in found.images || []) {
++		if (img.type == 'sysupgrade' && img.filesystem == 'squashfs') {
++			image = img;
++			break;
++		}
++	}
++
++	if (!image)
++		return { error: sprintf('该签名发布没有为 %s 提供 sysupgrade 镜像', board) };
++
++	if (type(image.name) != 'string' || !fs.access(USIGN) || !match(image.name, /^[A-Za-z0-9._-]+$/))
++		return { error: '签名 profiles.json 中的镜像名为空或包含非法字符' };
++
++	if (!match(image.sha256 || '', /^[0-9a-f]{64}$/) || !(image.size > 0))
++		return { error: '签名 profiles.json 中的镜像大小或哈希无效' };
++
++	let parsed = parse_revision(profiles.version_number || '');
++	let m = match(image.name, /^zwrt-weekly-([0-9]{8})-([0-9a-f]{7,40})-/);
++
++	if (!parsed && m)
++		parsed = { revision: sprintf('Weekly %s %s', m[1], m[2]), count: +m[1], hash: m[2] };
++
++	if (!parsed)
++		return { error: '无法从已签名发布确定固件版本，拒绝更新' };
++
++	if (m && (parsed.count != +m[1] || parsed.hash != m[2]))
++		return { error: '签名 profiles.json 的版本号与镜像文件名不一致' };
++
++	return {
++		profile: slug,
++		image: {
++			name: image.name,
++			size: +image.size,
++			sha256: image.sha256,
++			parsed: parsed
++		}
++	};
++}
++
++function fetch_release_asset(cfg, rel, name, dest, timeout) {
++	let asset = release_asset(rel, name);
++
++	if (!asset?.browser_download_url)
++		return sprintf('最新发布缺少签名更新所需的资源 %s', name);
++
++	let args = [ '--connect-timeout', '15', '--max-time', timeout || '60' ];
++	if (asset.size)
++		push(args, '--max-filesize', '' + (+asset.size + 1024));
++	push(args, '-o', dest, (cfg.mirror || '') + asset.browser_download_url);
++
++	return curl(cfg, args);
++}
++
++function remove_paths(paths) {
++	for (let path in paths)
++		fs.unlink(path);
++}
++
++// 拉取并验证小型元数据。先用内置公钥验清单签名，其后才信任清单里的哈希。
++function sha256(path) {
++	let p = fs.popen('/usr/bin/sha256sum ' + shell_quote(path), 'r');
++	let out = p ? p.read('all') : '';
++
++	p?.close();
++
++	return match(out, /^[0-9a-f]{64}/)?.[0];
++}
++
++function fail_release(temps, message) {
++	remove_paths(temps);
++	return { error: message };
++}
++
++function prepare_release(cfg, rel) {
++	let tmpManifest = META_MANIFEST + '.part';
++	let tmpSignature = META_SIGNATURE + '.part';
++	let tmpProfiles = META_PROFILES + '.part';
++	let temps = [ tmpManifest, tmpSignature, tmpProfiles ];
++	let err;
++
++	fs.mkdir(STATE_DIR);
++	remove_paths(temps);
++
++	err = fetch_release_asset(cfg, rel, MANIFEST_ASSET, tmpManifest);
++	if (err)
++		return fail_release(temps, err);
++
++	err = fetch_release_asset(cfg, rel, SIGNATURE_ASSET, tmpSignature);
++	if (err)
++		return fail_release(temps, err);
++
++	err = verify_release_signature(tmpManifest, tmpSignature);
++	if (err)
++		return fail_release(temps, err);
++
++	let profilesSha = manifest_hash(fs.readfile(tmpManifest), PROFILES_ASSET);
++	if (!profilesSha)
++		return fail_release(temps, '已签名清单缺少 profiles.json 的 SHA-256');
++
++	err = fetch_release_asset(cfg, rel, PROFILES_ASSET, tmpProfiles, '30');
++	if (err)
++		return fail_release(temps, err);
++
++	if (sha256(tmpProfiles) != profilesSha)
++		return fail_release(temps, 'profiles.json 的 SHA-256 与已签名清单不一致');
++
++	let profiles = read_json(tmpProfiles);
++	let fw = running_firmware();
++	let chosen = select_signed_image(profiles, fw.target, current_board());
++	if (chosen.error)
++		return fail_release(temps, chosen.error);
++
++	let manifest = fs.readfile(tmpManifest);
++	let expected = manifest_hash(manifest, chosen.image.name);
++	if (!expected)
++		return fail_release(temps, '已签名清单未包含本机所需镜像 ' + chosen.image.name);
++
++	if (expected != chosen.image.sha256)
++		return fail_release(temps, '已签名清单与 profiles.json 记录的镜像 SHA-256 不一致');
++
++	let asset = release_asset(rel, chosen.image.name);
++	if (!asset?.browser_download_url)
++		return fail_release(temps, '最新发布缺少已签名 profiles.json 指向的镜像附件');
++
++	if (asset.size != null && +asset.size != chosen.image.size)
++		return fail_release(temps, 'GitHub 返回的镜像大小与已签名 profiles.json 不一致');
++
++	// 全部验证通过后才原子替换缓存，失败不会覆盖上一次可信发布。
++	let pairs = [ [ tmpManifest, META_MANIFEST ], [ tmpSignature, META_SIGNATURE ], [ tmpProfiles, META_PROFILES ] ];
++	for (let pair in pairs) {
++		fs.unlink(pair[1]);
++		if (!fs.rename(pair[0], pair[1]))
++			return fail_release(temps, '无法保存已验证的发布元数据');
++	}
++
++	chosen.image.url = asset.browser_download_url;
++	chosen.image.sha256 = expected;
++	return { image: chosen.image };
++}
++
++// 下载/安装前重新从磁盘验证已缓存元数据，不信任状态文件里保存的哈希。
++function verified_release_image() {
++	if (!fs.access(META_MANIFEST) || !fs.access(META_SIGNATURE) || !fs.access(META_PROFILES))
++		return { error: '没有已验证的发布元数据，请先检查更新' };
++
++	let err = verify_release_signature(META_MANIFEST, META_SIGNATURE);
++	if (err)
++		return { error: err };
++
++	let profilesSha = manifest_hash(fs.readfile(META_MANIFEST), PROFILES_ASSET);
++	if (!profilesSha || sha256(META_PROFILES) != profilesSha)
++		return { error: '本地 profiles.json 与已签名清单不一致' };
++
++	let profiles = read_json(META_PROFILES);
++	let fw = running_firmware();
++	let chosen = select_signed_image(profiles, fw.target, current_board());
++	if (chosen.error)
++		return chosen;
++
++	let expected = manifest_hash(fs.readfile(META_MANIFEST), chosen.image.name);
++	if (!expected || expected != chosen.image.sha256)
++		return { error: '已签名清单与 profiles.json 记录的镜像哈希不一致' };
++
++	return chosen;
++}
++
+ function check() {
+ 	let cfg = config();
+ 	let prev = read_json(CHECK_FILE) || {};
+@@ -158,16 +406,32 @@ function check() {
+ 		err = 'GitHub sent something that is not a release';
+ 
+ 	let result = { time: time(), error: err, release: prev.release };
++	let meta = null;
++
++	if (!err) {
++		meta = prepare_release(cfg, rel);
++		if (meta.error)
++			err = meta.error;
++	}
+ 
+-	if (!err)
++	if (!err) {
++		result.error = null;
+ 		result.release = {
+ 			tag: rel.tag_name,
+ 			name: rel.name || rel.tag_name,
+ 			url: rel.html_url,
+ 			published: rel.published_at,
+ 			notes: rel.body,
+-			image: release_image(rel)
++			signed: true,
++			image: meta.image
+ 		};
++	}
++	else {
++		result.error = err;
++		// 错误保留在上次已验证 release 上，界面仍可显示；下载前会重新验签。
++		if (result.release)
++			result.release.error = err;
++	}
+ 
+ 	write_json(CHECK_FILE, result);
+ 
+@@ -239,27 +503,26 @@ function free_tmp_bytes() {
+ 	return m ? +m[1] * 1024 : null;
+ }
+ 
+-function sha256(path) {
+-	let p = fs.popen('sha256sum ' + shell_quote(path), 'r');
+-	let out = p ? p.read('all') : '';
+-
+-	p?.close();
+-
+-	return match(out, /^[0-9a-f]{64}/)?.[0];
+-}
+-
+ function download() {
+ 	let cfg = config();
+-	let img = read_json(CHECK_FILE)?.release?.image;
++	let verified = verified_release_image();
++
++	if (verified.error)
++		return verified.error;
++
++	let img = verified.image;
++	let remote = read_json(CHECK_FILE)?.release?.image;
+ 	let cur = download_state();
+ 
+ 	if (cur.state == 'downloading' || cur.state == 'verifying')
+ 		return 'A download is already running';
+ 
+-	if (!img?.url || !img?.sha256)
+-		return 'The latest release has no image with a revision and a SHA-256 digest';
++	if (!remote?.url || remote.name != img.name || remote.sha256 != img.sha256)
++		return 'The verified release metadata is incomplete; check for updates again';
+ 
+-	if (cur.state == 'ready' && cur.sha256 == img.sha256)
++	// 仅当已下载文件仍与签名清单一致时才复用；被改动则重新下载。
++	if (cur.state == 'ready' && cur.name == img.name && cur.sha256 == img.sha256 &&
++	    fs.access(IMAGE) && sha256(IMAGE) == img.sha256)
+ 		return null;
+ 
+ 	fs.unlink(IMAGE);
+@@ -292,14 +555,15 @@ function download() {
+ 
+ 	let err = curl(cfg, [ '--connect-timeout', '15', '--retry', '2',
+ 		'--speed-limit', '1024', '--speed-time', '60',
+-		'-o', IMAGE + '.part', (cfg.mirror || '') + img.url ]);
++		'-o', IMAGE + '.part', (cfg.mirror || '') + remote.url ]);
+ 
+ 	if (!err) {
+ 		st.state = 'verifying';
+ 		write_json(DOWNLOAD_FILE, st);
+ 
++		// 只信任刚才用内置公钥复验过的签名清单所给出的 SHA-256。
+ 		if (sha256(IMAGE + '.part') != img.sha256)
+-			err = 'The SHA-256 of the downloaded image does not match the release';
++			err = 'The SHA-256 of the downloaded image does not match the signed release manifest';
+ 	}
+ 
+ 	if (err) {
+@@ -332,14 +596,27 @@ function cancel() {
+ }
+ 
+ // The image must still be the one the release names, and sysupgrade must accept it.
++// sysupgrade 前的最终闸门：重验清单签名、设备匹配关系以及落盘镜像哈希。
+ function verify() {
++	let verified = verified_release_image();
++
++	if (verified.error)
++		return verified.error;
++
++	let img = verified.image;
+ 	let st = download_state();
+ 
+ 	if (st.state != 'ready')
+ 		return 'No downloaded image';
+ 
+-	if (sha256(IMAGE) != st.sha256)
+-		return 'The downloaded image has changed since it was verified';
++	if (!fs.access(IMAGE))
++		return 'No downloaded image';
++
++	if (st.name != img.name || st.sha256 != img.sha256)
++		return 'The downloaded image does not belong to the verified release; check for updates again';
++
++	if (sha256(IMAGE) != img.sha256)
++		return 'The downloaded image does not match the signed release manifest';
+ 
+ 	if (system([ '/sbin/sysupgrade', '--test', IMAGE ]) != 0)
+ 		return 'sysupgrade does not accept the image';
+diff --git a/package/utils/luci-app-fwupdate/htdocs/luci-static/resources/view/system/fwupdate.js b/package/utils/luci-app-fwupdate/htdocs/luci-static/resources/view/system/fwupdate.js
+index eb5751b..3ef431d 100644
+--- a/package/utils/luci-app-fwupdate/htdocs/luci-static/resources/view/system/fwupdate.js
++++ b/package/utils/luci-app-fwupdate/htdocs/luci-static/resources/view/system/fwupdate.js
+@@ -109,7 +109,7 @@ return view.extend({
+ 		var keep = E('input', { 'type': 'checkbox', 'checked': true });
+ 
+ 		ui.showModal(_('Install firmware %s').format(img.parsed.revision), [
+-			E('p', _('The router downloads %s (%1024.2mB) from GitHub, checks its SHA-256 against the release and installs it into the other firmware slot. It then restarts into the new firmware. Do not switch the router off while it does this.').format(img.name, img.size)),
++			E('p', _('The router downloads %s (%1024.2mB) from GitHub, verifies the Ed25519 signature and SHA-256 of the signed release manifest, and installs it into the other firmware slot. It then restarts into the new firmware. Do not switch the router off while it does this.').format(img.name, img.size)),
+ 			E('p', E('label', {}, [ keep, ' ', _('Keep settings and retain the current configuration') ])),
+ 			E('div', { 'class': 'right' }, [
+ 				E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel')),
+@@ -155,7 +155,7 @@ return view.extend({
+ 			}
+ 
+ 			dom.content(progress, (dl.state == 'verifying')
+-				? _('Checking the SHA-256…')
++				? _('Verifying signature and SHA-256…')
+ 				: _('Downloaded %1024.2mB of %1024.2mB').format(dl.received || 0, dl.size || 0));
+ 
+ 			return new Promise(function(resolve) { window.setTimeout(resolve, 2000); })
+@@ -269,10 +269,10 @@ return view.extend({
+ 		o.rmempty = false;
+ 
+ 		o = s.option(form.Value, 'repo', _('GitHub repository'));
+-		o.placeholder = 'cnjn/immortalwrt';
++		o.placeholder = 'zhz8888/ZWRT-AutoBuild';
+ 
+ 		o = s.option(form.Value, 'mirror', _('Download mirror'),
+-			_('Put in front of the image URL, for a GitHub mirror that is reachable from here. The image is still checked against the SHA-256 that GitHub publishes.'));
++			_('Put in front of the image URL, for a GitHub mirror that is reachable from here. The image is still verified against the signed SHA-256 release manifest built into this firmware.'));
+ 		o.placeholder = 'https://ghfast.top/';
+ 
+ 		o = s.option(form.Value, 'proxy', _('Proxy'),

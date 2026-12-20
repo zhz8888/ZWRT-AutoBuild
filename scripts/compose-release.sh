@@ -51,9 +51,12 @@ if [ "$n" -eq 0 ]; then
   exit 1
 fi
 
-# 只对需要校验的产物计算 sha256，元数据与说明文件不计入
+# 清单覆盖发布目录里除说明与清单自身以外的全部附件：固件、软件包、
+# apk 公钥以及 profiles/buildinfo 元数据。fwupdate 依赖签名后的
+# profiles.json 选择与当前设备匹配的镜像，因此元数据也必须有哈希保护。
 ( cd "$ASSETS" && find . -maxdepth 1 -type f \
-    \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' -o -name 'public-key.pem' \) -print0 \
+    \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' -o -name 'public-key.pem' \
+       -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \) -print0 \
     | sort -z | xargs -0 -r sha256sum > sha256sums.txt )
 cat "$ASSETS/sha256sums.txt"
 
@@ -77,6 +80,11 @@ KVER="${ZWRT_KVER:-unknown}"
   echo "* \`zwrt-packages-*.tar.gz\` —— 全量 aarch64_cortex-a53 用户态软件包仓库"
   echo "* \`zwrt-kmods-*.tar.gz\` —— 与本次内核编译匹配的全量内核模块仓库"
   echo "* \`public-key.pem\` —— apk 软件包索引签名公钥；旧镜像需放入 \`/etc/apk/keys/\` 才能信任本仓库"
+  echo "* \`sha256sums.txt\` / \`sha256sums.txt.sig\` —— 发布清单及其 Ed25519 分离式签名，覆盖以上全部附件与构建元数据"
+  echo ""
+  echo "固件发布签名与本仓库 apk 索引签名使用不同密钥。下载后请在仓库根目录执行："
+  echo ""
+  echo "\`bash scripts/verify-release.sh <下载目录>\`；设备端 fwupdate 会在下载和安装前用镜像内置公钥验签。"
   echo ""
   echo "默认 LuCI 主题为 Aurora，luci-theme-bootstrap 保持安装可切换（luci-theme-design 已移除）。"
   echo ""

@@ -175,6 +175,10 @@ jobs:
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/apply-patches.sh zwrt
 
+      - name: 安装固件验签公钥
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: bash repo/scripts/install-firmware-signing-key.sh zwrt
+
       - name: 生成 .config
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         env:
@@ -359,6 +363,10 @@ jobs:
       # 补丁脚本幂等：已应用则跳过，上游改动导致冲突则明确报错。
       - name: 应用上游修正补丁
         run: bash repo/scripts/apply-patches.sh zwrt
+
+      # 公钥随固件内嵌，供 fwupdate 验签；私钥只在 publish job 中从 Secret 注入。
+      - name: 安装固件验签公钥
+        run: bash repo/scripts/install-firmware-signing-key.sh zwrt
 
       - name: 生成 .config
         env:
@@ -552,6 +560,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # 发布签名使用独立的 Ed25519 固件密钥；这里按锁定提交编译 usign，
+      # 不依赖 Ubuntu 软件源是否提供该工具。
+      - name: 准备 usign 签名验签工具
+        run: bash repo/scripts/build-usign-host.sh "$RUNNER_TEMP/zwrt-usign/usign"
+
       - name: 下载镜像产物
         uses: actions/download-artifact@v8
         with:
@@ -613,6 +626,19 @@ jobs:
           bash repo/scripts/compose-release.sh release-assets \
             "${{ steps.stamp.outputs.tag }}" \
             "${{ steps.stamp.outputs.name }}"
+
+      # 对清单做分离式签名。FIRMWARE_SIGN_KEY 与 APK_SIGN_KEY 必须是两把独立密钥；
+      # 未配置或与仓库公钥不配对时直接失败，不发布未签名固件。
+      - name: 签名发布清单
+        env:
+          FIRMWARE_SIGN_KEY: ${{ secrets.FIRMWARE_SIGN_KEY }}
+          USIGN: ${{ runner.temp }}/zwrt-usign/usign
+        run: bash repo/scripts/sign-release.sh release-assets repo/keys/firmware-signing.pub
+
+      - name: 发布前复验签名与全部产物
+        env:
+          USIGN: ${{ runner.temp }}/zwrt-usign/usign
+        run: bash repo/scripts/verify-release.sh release-assets repo/keys/firmware-signing.pub
 
       - name: 创建或替换 GitHub Release
         id: release
@@ -698,5 +724,8 @@ jobs:
             echo '```'
             if [ -f release-assets/sha256sums.txt ]; then
               echo "校验和：\`sha256sums.txt\`（$(wc -l < release-assets/sha256sums.txt) 项）"
+            fi
+            if [ -s release-assets/sha256sums.txt.sig ]; then
+              echo "固件发布签名：已生成并验证通过（\`sha256sums.txt.sig\`）"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -29,9 +29,16 @@
 │   ├── collect-images.sh                 # 收集固件镜像
 │   ├── pack-packages.sh                  # 打包软件包与内核模块仓库
 │   ├── compose-release.sh                # 展平产物、生成校验和与说明
+│   ├── build-usign-host.sh               # 编译锁定提交的 usign，供宿主机签名/验签
+│   ├── sign-release.sh                   # 用 Ed25519 私钥签名发布校验清单
+│   ├── verify-release.sh                 # 验证发布签名、清单覆盖范围与 SHA-256
+│   ├── install-firmware-signing-key.sh   # 把固定公钥铺进 fwupdate 包供镜像内嵌
 │   ├── publish-release.sh                # 创建或替换 GitHub Release
 │   ├── publish-branch.sh                 # 推送产物到 ci-artifact 分支
 │   └── prune-branches.sh                 # 清理历史 ci-artifact 分支
+├── keys/
+│   └── firmware-signing.pub              # 固件发布验签公钥（仅公钥，私钥不入库）
+├── tests/test-release-signing.sh         # 发布签名/验签回归测试（临时测试密钥）
 ├── docs/
 │   ├── LOCAL-BUILD.md                    # 本地构建指南（验收标准与故障排查）
 │   └── OFFICIAL-FEED-COMPAT.md           # 官方源能装什么、不能装什么
@@ -278,7 +285,7 @@ Aurora 的默认主题由 `zz-99-zwrt-aurora` 设置。`/etc/uci-defaults` 按�
 
 ### GitHub Release
 
-Release 中会包含（共 35 个文件）：
+Release 中会包含（以下为历史全量构建的产物种类，数量随上游机型与包变化）：
 
 | 文件 | 说明 |
 | :--- | :--- |
@@ -290,7 +297,8 @@ Release 中会包含（共 35 个文件）：
 | `zwrt-packages-aarch64_cortex-a53-<日期>.tar.gz` | 用户态软件包仓库 |
 | `zwrt-kmods-<内核版本>-aarch64_cortex-a53-<日期>.tar.gz` | 内核模块仓库 |
 | `public-key.pem` | apk 软件包索引签名公钥 |
-| `sha256sums.txt` | 上述产物的校验和 |
+| `sha256sums.txt` | 上述产物与构建元数据的 SHA-256 清单 |
+| `sha256sums.txt.sig` | 用独立固件发布私钥对清单生成的 Ed25519 分离式签名 |
 
 压缩包内部结构与 OpenWrt 软件源保持一致：
 
@@ -366,6 +374,57 @@ apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使
 
 密钥轮换：生成新密钥对后更新 `APK_SIGN_KEY` secret。旧镜像只信任旧公钥，
 需要手动把新的 `public-key.pem` 放入 `/etc/apk/keys/`；新构建的镜像会自动包含新公钥。
+
+### 固件发布签名与在线升级验签
+
+apk 索引签名只保护软件包安装；固件镜像、软件包压缩包与更新元数据由另一套
+**Ed25519 固件发布密钥**保护，两把密钥不得混用：
+
+- 仓库只保存公钥 [keys/firmware-signing.pub](keys/firmware-signing.pub)（指纹
+  `b2718e3acff1112f`）。对应私钥不入库，CI 从 Actions Secret
+  **`FIRMWARE_SIGN_KEY`** 读取；本地开发时可放在被 `.gitignore` 忽略的
+  `.keys/firmware-signing.key`。
+- `compose-release.sh` 生成 `sha256sums.txt`，覆盖全部固件、软件包压缩包、
+  `public-key.pem`、`profiles.json`、`*.manifest` 与 `*.buildinfo`。`sign-release.sh` 用私钥
+  生成 `sha256sums.txt.sig`；密钥缺失、与仓库公钥不配对或签名自检失败时
+  `publish` job 直接失败，不会发布未签名清单。
+- 构建阶段由 `install-firmware-signing-key.sh` 把公钥铺进源码树，
+  `fwupdate` 把它安装到设备只读 rootfs 的 `/etc/fwupdate/firmware-signing.pub`，
+  并依赖 `usign` 做 Ed25519 验签。公钥不是 conffile，随新固件升级而更新。
+- 设备端 `fwupdate` 默认检查 `zhz8888/ZWRT-AutoBuild`；从旧固件升级时若保留了
+  上游默认的 `cnjn/immortalwrt` conffile，首次启动会迁移到本仓库且不改动自定义配置。
+  每次 `check` 都下载 `sha256sums.txt.sig`、`sha256sums.txt`、`profiles.json`：
+  先以内置公钥验签，
+  再核对清单里的 `profiles.json` SHA-256，按 `/tmp/sysinfo/board_name` 只选择
+  本机的 `squashfs` sysupgrade 镜像。`download` 与 `sysupgrade` 前的 `verify`
+  都会重新验证缓存签名、元数据、机型与落盘镜像 SHA-256；缺签名、错签名、
+  错机型、缺公钥/工具、镜像或元数据被改均拒绝更新，不回退到未签名路径。
+
+宿主机下载发布附件后，在仓库根目录验证：
+
+```bash
+# /path/to/release-assets 为下载后的发布目录。首次运行时若未安装 usign，会按锁定提交编译到临时目录。
+bash scripts/verify-release.sh /path/to/release-assets
+# 输出签名有效后，再人工安装或刷写；不要在验签失败时加 --forced 之类的绕过。
+```
+
+`verify-release.sh` 先验 `sha256sums.txt.sig` 的签名，再执行 `sha256sum -c`，
+并拒绝目录中夹带的未签名文件。GitHub Release API 提供的 SHA-256 只作额外
+参考，不是本项目的信任根。发布脚本自身可用 `bash tests/test-release-signing.sh`
+回归（仅生成临时测试密钥，不读取生产私钥）。
+
+**安全边界与密钥管理：**
+
+- 该机制保护“下载到设备/本机的发布附件没有被替换或篡改”，属于签名更新层；
+  不改变原厂引导校验链，不防止通过 TTL/TFTP、U-Boot 或编程器绕过系统直接
+  刷入其他固件，也不提供设备唯一身份绑定或防降级计数器。
+- 攻击者若能同时取得 `FIRMWARE_SIGN_KEY` 并用它重签恶意发布，验签自然失效。
+  私钥应仅存放在受保护的 CI 环境/KMS 中，限制仓库写权限与发布环境审批。
+  本版本每台设备只内置一把公钥：轮换时先确认旧私钥未泄露，用旧密钥签发
+  “内置新公钥”的过渡固件；若旧私钥已泄露，则不能再用它建立新信任，需经可信
+  渠道重新刷入受新密钥保护的固件。
+- 旧固件内置的是没有验签逻辑的旧版 `fwupdate`；只有刷入包含本改动的固件后，
+  在线检查与安装才受设备端签名强制保护。刷入前应先在宿主机用上面的脚本验签。
 
 ## 发布命名
 
@@ -501,6 +560,7 @@ export LUCKY_REPO=https://github.com/gdy666/luci-app-lucky.git
 bash scripts/prepare-tree.sh zwrt
 bash scripts/aurora-default-theme.sh zwrt
 bash scripts/apply-patches.sh zwrt
+bash scripts/install-firmware-signing-key.sh zwrt
 
 # 2. 生成配置（EXTRA_PACKAGES / DEVICES_INPUT / BUILD_ALL_* 可选）
 export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
