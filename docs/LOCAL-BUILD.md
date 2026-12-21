@@ -12,7 +12,7 @@
 
 ### 磁盘
 
-上游 next/v4.0 共两个 target、31 款机型（`zte/zx279133` 30 款、`zx279131/generic` 1 款），
+上游 next/v4.0 共两个 target、32 款机型（`zte/zx279133` 31 款、`zx279131/generic` 1 款），
 必须分别生成配置和构建。下面是 master 时代单 target 全量构建的历史占用，仅作磁盘规划参考：
 
 | 目录 | 用途 | 实测占用 |
@@ -48,6 +48,44 @@ OpenWrt 的 `scripts/localmirrors` 可指定源码包镜像的优先顺序。实
 镜像站（PKU/USTC/TUNA 等）只镜像了 `openwrt/releases`，`openwrt/sources`
 一律 404；华为云返回的 200 是 WAF 改写的 HTML 页面，下载下来不是 tarball。
 **immortalwrt 的 sources CDN 是实测唯一可用且高速的**，应排在第一位。
+
+---
+
+## 最短路径
+
+已经准备好宿主机依赖、磁盘与网络的 Linux / WSL 环境，可按下式快速完成一次构建；
+首次构建、验收与排错仍请阅读后文完整流程。这里直接从上游 `next` 克隆，需要可追溯的
+构建时，请改为按第二节第 1 步先固定提交。以下命令均在**仓库根目录**执行：
+
+```bash
+# 1. 准备源码树（上游 next；需要 AURORA_THEME_REPO / AURORA_CONFIG_REPO / LUCKY_REPO）
+git clone --depth 1 --branch next https://github.com/fxfall/ZWRT.git zwrt
+export AURORA_THEME_REPO=https://github.com/eamonxg/luci-theme-aurora.git
+export AURORA_CONFIG_REPO=https://github.com/eamonxg/luci-app-aurora-config.git
+export LUCKY_REPO=https://github.com/gdy666/luci-app-lucky.git
+bash scripts/prepare-tree.sh zwrt
+bash scripts/aurora-default-theme.sh zwrt
+bash scripts/apply-patches.sh zwrt
+bash scripts/install-firmware-signing-key.sh zwrt
+
+# 2. 生成配置（一次只能编一个 target；另一个 target 用独立源码树/输出目录）
+export ZWRT_TARGET=zte/zx279133        # 或 zx279131/generic
+export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
+# 固件版本号要用的两个变量。CI 里由工作流自动提供；
+# 本地直跑必须自己给，否则 gen-config.py 会报错退出。
+export ZWRT_SHA_SHORT=$(git -C zwrt rev-parse --short=12 HEAD)
+export BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
+python3 scripts/gen-config.py zwrt
+bash scripts/validate-config.sh zwrt
+
+# 3. 编译（耗时数小时）
+bash scripts/download-sources.sh zwrt
+bash scripts/build.sh zwrt build.log
+
+# 4. 收集与打包（输出按目标分目录，保持与 CI artifact 相同的层级）
+bash scripts/collect-images.sh zwrt "out/images/$ZWRT_TARGET"
+bash scripts/pack-packages.sh zwrt "dist/$ZWRT_TARGET"
+```
 
 ---
 
@@ -267,7 +305,7 @@ bash scripts/verify-release.sh out/release-assets
 本地构建（以及 CI 对应矩阵 job）应满足：
 
 - 针对的 `ZWRT_TARGET` 配置生成/校验通过，`.config` 里只有该 target 的 TARGET/SUBTARGET
-  符号且实际启用的机型数与源码树扫描结果一致（`zte/zx279133` 30 款、`zx279131/generic` 1 款）。
+  符号且实际启用的机型数与源码树扫描结果一致（`zte/zx279133` 31 款、`zx279131/generic` 1 款）。
 - `make world` 后对应输出目录 `bin/targets/<board>/<subtarget>/` 产出该 target 的镜像与
   `profiles.json`、`*.manifest`、`*.buildinfo`；无 sysupgrade 的仅内存版机型只有 `initramfs.itb` 属正常。
 - `zwrt-packages-<目标ID>-*.tar.gz` 与 `zwrt-kmods-<目标ID>-*.tar.gz` 均存在；原始包目录
@@ -275,7 +313,7 @@ bash scripts/verify-release.sh out/release-assets
 - `sha256sums.txt` 覆盖全部固件、压缩包、公钥与按目标的 profiles/buildinfo 元数据。
 
 > 下表是 master 时代 14 机型单 target 全量构建的历史记录，**不是 next/v4.0 的验收数量**。
-> v4.0 的 31 款机型分布在两个 target，且上游大量机型默认只出 initramfs，实际数量以
+> v4.0 的 32 款机型分布在两个 target，且上游大量机型默认只出 initramfs，实际数量以
 > 本次构建的 job 摘要、Release 清单与 `BUILD-INFO.md` 为准。
 
 | 历史项目（master/14 机型口径） | 当时实测 |

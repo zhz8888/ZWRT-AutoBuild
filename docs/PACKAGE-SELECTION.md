@@ -1,0 +1,174 @@
+# 软件包选择与镜像定制
+
+流水线默认**只编镜像实际需要的**软件包与内核模块，不追求全量的 feeds 仓库。
+两个 target 的 `.config` 不能合并（OpenWrt 的 TARGET 是 Kconfig 单选），包的选择、
+默认主题与孤立子选项清理均由 [`scripts/gen-config.py`](../scripts/gen-config.py) 和
+[`scripts/validate-config.sh`](../scripts/validate-config.sh) 落实到每个 target。
+
+本文是镜像内容与包范围的参考；CI 的临时开关见 [CI 流水线](CI-PIPELINE.md)，
+本地运行步骤见 [本地构建指南](LOCAL-BUILD.md)，上游补丁见
+[上游修正补丁](UPSTREAM-PATCHES.md)。
+
+---
+
+## 一、编译范围
+
+三层控制，逐层收窄：
+
+| 层级 | 决定因素 | 默认 |
+| :--- | :--- | :--- |
+| 机型 | `devices` 输入，留空为全部 32 款（两个 target 分别构建） | 全部 |
+| 用户态包 | 各机型 `DEVICE_PACKAGES` + `EXTRA_PACKAGES` 及其依赖 | 仅所需 |
+| 内核模块 | 上述包的 kmod 依赖 | 仅所需 |
+
+需要在某次 CI 构建中额外产出全量用户态包或全量内核模块时，分别开启
+`build_packages`、`build_all_kmods`；两者默认关闭。全量编会拉入 feeds 里与光猫无关
+的大量软件包和模块，显著拖长构建并可能因工具链、依赖问题失败。
+
+---
+
+## 二、固定追加的 LuCI 包
+
+所有机型都会装这四个中文语言包及其本体（`scripts/gen-config.py` 里的
+`GLOBAL_LUCI_APPS` / `GLOBAL_LUCI_I18N`）：
+
+| 语言包 | 本体 | 用途 |
+| :--- | :--- | :--- |
+| `luci-i18n-diskman-zh-cn` | `luci-app-diskman` | 磁盘/分区管理 |
+| `luci-i18n-ramfree-zh-cn` | `luci-app-ramfree` | 查看与释放内存 |
+| `luci-i18n-upnp-zh-cn` | `luci-app-upnp` | UPnP IGD / NAT-PMP 端口映射 |
+| `luci-i18n-ttyd-zh-cn` | `luci-app-ttyd` | Web 终端（ttyd 二进制） |
+
+`luci-app-upnp` 依赖虚拟名 `miniupnpd`，而 feeds 里 `miniupnpd-iptables` 与
+`miniupnpd-nftables` 都 `PROVIDES:=miniupnpd`。本仓库只用 nftables 的
+`firewall4`，因此显式选 `miniupnpd-nftables`——选 iptables 版会拖入
+`iptables`/`libip4tc` 并与 `firewall4` 冲突。
+
+`luci-app-ttyd` 依赖 `ttyd` 二进制（`LUCI_DEPENDS:=+luci-base +ttyd`），
+因此 `ttyd` 也列入 `GLOBAL_LUCI_APPS`。ttyd 依赖 `libwebsockets-full`，
+它与 `libwebsockets-openssl` 互斥；只有 `mosquitto` 的 `MOSQUITTO_LWS`
+会引入 openssl 变体且默认关闭，故不冲突，`validate-config.sh` 里有对应校验。
+
+---
+
+## 三、仅 USB 机型追加的包
+
+下面四个包只装进带 USB 接口的机型，`scripts/gen-config.py` 的
+`USB_LUCI_PACKAGES` 即这份清单：
+
+| 包 | 说明 |
+| :--- | :--- |
+| `luci-app-cifs-mount` | SMB/CIFS 挂载（依赖 `kmod-fs-cifs`） |
+| `luci-i18n-cifs-mount-zh-cn` | 上者的中文语言包 |
+| `luci-app-samba4` | Samba 4 文件服务器（依赖 `samba4-server`） |
+| `luci-i18n-samba4-zh-cn` | 上者的中文语言包 |
+
+不带 USB 的机型一个都不装。机型清单见同文件的 `USB_DEVICES`（当前 27 台，均为
+`zte/zx279133` 机型）。没有 USB 的：`cmdc_dcmg150`、`zte_f7005tv3`
+（DTS 注释 `usb=0`）、`zte_f7015tv3`（`no external USB ports`）以及
+`zx279131/generic` 的 `ruijie_t60g`。新增带 USB 的机型时须同步 `USB_DEVICES`，
+见 [支持机型](DEVICES.md)。
+
+> **同步提醒**：对照上游 `next` 固定提交 `53d6c1f` 的源码定义，新增的
+> `cmdc_hx5-fm1pro` 带双 USB，但当前 `scripts/gen-config.py` 的 `USB_DEVICES`
+> 尚未列入该机型，因此暂时不会自动追加上述 cifs/samba 包；同步清单后再复测该机型镜像。
+
+实现上有两个不能省的细节：
+
+- 这些包用 `CONFIG_PACKAGE_*=m`，**不能用 `=y`**。`=y` 会装进所有机型共用的
+  `root.orig-<board>`（`include/rootfs.mk` 的 `TARGET_DIR_ORIG`），无 USB 的
+  机型也会带上。`=m` 只编出 `.apk`，是否进镜像由机型列表决定。
+- 装进镜像靠 `CONFIG_TARGET_DEVICE_PACKAGES_<board>_<subtarget>_DEVICE_<slug>`
+  （zte 为 `zte_zx279133`，zx279131 为 `zx279131_generic`），即
+  `include/image.mk` 的 `DEVICE_EXTRA_PACKAGES`，需 `CONFIG_TARGET_PER_DEVICE_ROOTFS=y`（本仓库已开）。
+
+语言包不能单独存在：i18n 包的 `DEPENDS` 是它本体的包名（`luci.mk` 的
+`LuciTranslation`），所以 app 与 i18n 必须成对出现，四个包一起装。
+
+`kmod-fs-cifs`、`samba4-server` 同样用 `=m` 编出，否则打包该机型 rootfs 时
+`apk add` 找不到包。
+
+上游 next 已在内核 kmod 定义中修复 master 时代 7.3 的 FILES/DEPENDS 缺陷，
+不再需要这些规避补丁。
+
+---
+
+## 四、额外软件包
+
+在每台设备自身 `DEVICE_PACKAGES` 之上，镜像会追加：
+
+- `luci-app-zte-iptv` —— ZTE 专用 IPTV 管理（二层桥接 / fw4 组播代理 / MSD Hub）
+- `luci-app-prism` —— 策略路由与 NPU TUN 直通控制器
+- `luci-app-fwupdate` —— 基于 GitHub Releases 的固件在线升级
+- `luci-theme-aurora` —— 外部主题，[eamonxg/luci-theme-aurora](https://github.com/eamonxg/luci-theme-aurora)
+- `luci-app-aurora-config` —— 外部主题配置界面，[eamonxg/luci-app-aurora-config](https://github.com/eamonxg/luci-app-aurora-config)
+- `luci-app-lucky` —— Lucky 的 LuCI 管理界面，[gdy666/luci-app-lucky](https://github.com/gdy666/luci-app-lucky)
+- `lucky` —— Lucky 主程序（端口转发 / DDNS / 反代 / ACME），同一仓库提供
+
+另外有两组固定追加的 LuCI 包，见[固定追加的 LuCI 包](#二固定追加的-luci-包)与
+[仅 USB 机型追加的包](#三仅-usb-机型追加的包)。
+
+这些包由 `EXTRA_PACKAGES` 指定。外部仓库由
+[`scripts/prepare-tree.sh`](../scripts/prepare-tree.sh) 克隆到 `package/external/`，
+包扫描器会递归发现其中的 Makefile，无需手动登记每个包。
+
+`defconfig` 之后会逐个校验这些包没有被依赖裁剪掉，缺失即报错。
+
+### 固定 rootfs 槽位机型不装 lucky
+
+`lucky` 与 `luci-app-lucky` 只编成 `=m`（进包仓库但不进共用 rootfs），
+再由 `CONFIG_TARGET_DEVICE_PACKAGES_*` 决定装进哪些机型：除
+`zte_zxslc-sr1010`、`zte_zxslc-sr7420` 外的 30 台都装（含 zx279131 的
+`ruijie_t60g`，它只有 initramfs，不受固定槽位约束）。
+
+原因：
+
+- SR1010（非 Max）把 rootfs 塞进固定固件槽位：`sr1010-firmware` 走
+  `sr1010-mkfw.py`，`SLOT_SIZE = 0x2900000`（41 MiB），扣掉 8 个坏块预留后
+  上限 0x27e0000（39.88 MiB）。`lucky` 是静态链接的 aarch64 单文件
+  （14.3 MB），`xz -9e` 压缩后体积不变，在 squashfs 里实打实占 13.6 MB——
+  实测含它 23.37 MB、不含 9.73 MB。samba4 一族进来后总超限 2.14 MB。
+- `zte_zxslc-sr7420` 是 next/v4.0 新增的固定槽位机型：`sr7420-mkfw.py`
+  的根文件系统区为 `HEADER_OFS - FS_OFS = 0x33E0000`（51.875 MiB），
+  与 SR1010 同类；按同样口径先排除 lucky 留足余量（未在 CI 中实测其占用）。
+
+其余机型（含 SR1010-Max）的 rootfs 落在 UBI 动态卷或只编 initramfs，
+不受这个固定槽位限制，lucky 照常安装。
+
+**为什么不能「全局 `=y` + 按机型 `-lucky`」**：`luci-app-lucky` 的
+`LUCI_DEPENDS` 写死了 `+lucky`，打包时 `apk del lucky` 会被依赖检查拒绝；
+而 `include/image.mk` 里写的是 `-$(apk_target) del ...`，开头的减号让失败
+被静默忽略——构建照常往下跑、lucky 仍在 rootfs 里，最后还是超槽位。
+这个坑实际踩过一次：那次 rootfs 只降了 0.22 MB（去掉 design 主题的效果），
+lucky 的 13.6 MB 分毫未动，仍超限 0.44 MB。
+
+---
+
+## 五、默认主题
+
+Aurora 被设为默认 LuCI 主题，`luci-theme-bootstrap` 仍照常安装，可在 LuCI
+中随时切回。
+
+`luci-theme-design` 不再安装。它被 ZWRT next 写死在三处 `DEVICE_PACKAGES`
+（`pon-onus.mk` 的 `ZTE_ONU_COMMON_PACKAGES`、`routers.mk` 的
+`ZTE_SR1010_COMMON_PACKAGES`、`zx279131/image/zx279131-onu.mk` 的
+`ZX279131_ONU_COMMON_PACKAGES`），只改 `.config` 会被 `defconfig` 重新拉回，
+因此由 [`scripts/patches/remove-luci-theme-design.patch`](../scripts/patches/remove-luci-theme-design.patch)
+移除，同时删掉把默认主题指向 `/luci-static/design` 的 `99-zx279133-theme`。
+实测它在 SR1010 的 squashfs 里占 0.28 MB。
+
+Aurora 的默认主题由 `zz-99-zwrt-aurora` 设置。`/etc/uci-defaults` 按文件名
+字母序执行，`zz-` 前缀保证它排在最后，覆盖上游自带的主题设置。
+
+---
+
+## 六、孤立子选项清理
+
+`defconfig` 会把上游 `default y` 的子选项一并展开。例如 passwall 的 `Xray` 在
+aarch64 上默认开启、rclone 的 webui 也是，但本体包并未选中——这些 `_INCLUDE_`
+项不产出任何包，却会让配置审查误以为装了对应功能。
+
+`scripts/gen-config.py` 的 `--prune` 会在 defconfig 之后关闭这类项，再跑一次
+defconfig 确认不被覆盖，仍有残留则输出 warning。清理只针对这类失去本体的
+`_INCLUDE_` 项；`knot-resolver_dnstap` 等改变源码编译行为的开关不在此列，
+具体区别见 [本地构建指南的故障排查](LOCAL-BUILD.md#config-里出现-luci-app-passwall_include_xrayy-但没装-passwall)。
