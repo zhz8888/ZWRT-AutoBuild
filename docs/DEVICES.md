@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > **声明：本页仅为静态整理，仅供参考；一切实际以上游项目的 [README 文档](https://github.com/fxfall/ZWRT#支持机型与适配状态) 为准。** 若本页内容与上游项目不一致或上游项目后续更新，均以上游项目为准。
 
-机型清单由 [`scripts/gen-config.py`](../scripts/gen-config.py) 从上游两个 target 的 `target/linux/<board>/image/**/*.mk` 中扫描 `TARGET_DEVICES +=` 自动得出。新增普通机型时无需修改本仓库；但新增**带 USB 接口**的机型需要同步 `scripts/gen-config.py` 的 `USB_DEVICES`，否则不会自动追加 cifs/samba 包，详见[仅 USB 机型追加的包](PACKAGE-SELECTION.md#三仅-usb-机型追加的包)。
+机型清单由 [`scripts/gen-config.py`](../scripts/gen-config.py) 从上游两个 target 的 `target/linux/<board>/image/**/*.mk` 中扫描 `TARGET_DEVICES +=` 自动得出。新增普通机型时无需修改本仓库；但新增**带 USB 接口**的机型需要同步 `scripts/gen-config.py` 的 `USB_DEVICES`，否则不会自动追加 cifs/samba 包，详见[仅 USB 机型追加的包](PACKAGE-SELECTION.md#三仅-usb-机型追加的包)。新增**无光口纯路由器**时则须同步 `IPTV_EXCLUDED_DEVICES`，避免安装 IPTV 套件。
 
 下表对照上游 `next` 的固定提交 [`53d6c1f`](https://github.com/fxfall/ZWRT/commit/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a) 核对，共 **32 款**：`zte/zx279133` **31 款**、`zx279131/generic` **1 款**。行顺序沿用本仓库扫描清单；“定义位置”列第一行是 target，第二行是相对上游源码树的定义文件，并链接到该固定提交。
 

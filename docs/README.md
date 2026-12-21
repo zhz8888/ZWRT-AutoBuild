@@ -28,7 +28,7 @@
 | 文档 | 内容 |
 | :--- | :--- |
 | [CI 流水线](CI-PIPELINE.md) | 定时与手动触发、手动参数、上游提交固化、SDK 缓存、四个作业的职责、构建退出码、脚本目录分工 |
-| [软件包选择与镜像定制](PACKAGE-SELECTION.md) | 编译范围、全机型与 USB 机型固定包、额外软件包、固定 rootfs 槽位限制、Aurora 默认主题、孤立子选项清理 |
+| [软件包选择与镜像定制](PACKAGE-SELECTION.md) | 编译范围、全机型通用包、仅光口机型的 IPTV 套件、仅 USB 机型的扩展、额外软件包、固定 rootfs 槽位限制、Aurora 默认主题、孤立子选项清理 |
 | [上游修正补丁](UPSTREAM-PATCHES.md) | `scripts/patches/` 当前保留的三项补丁、幂等应用、随 next 演进移除的历史补丁 |
 | [支持机型](DEVICES.md) | 32 款机型的统一构建清单：机型名称、Profile、芯片 / 内存 / 闪存、接口规格、定义位置与固件刷机说明，以及构建限制；实际信息以上游项目 README 为准 |
 | [发布产物与版本](RELEASES.md) | GitHub Release 附件与压缩包布局、`ci-artifact` 分支 feeds 结构、发布命名、固件内部版本号与 32 字节固件头约束 |

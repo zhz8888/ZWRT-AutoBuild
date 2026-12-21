@@ -18,7 +18,7 @@
 | 层级 | 决定因素 | 默认 |
 | :--- | :--- | :--- |
 | 机型 | `devices` 输入，留空为全部 32 款（两个 target 分别构建） | 全部 |
-| 用户态包 | 各机型 `DEVICE_PACKAGES` + `EXTRA_PACKAGES` 及其依赖 | 仅所需 |
+| 用户态包 | 各机型 `DEVICE_PACKAGES`、`EXTRA_PACKAGES` 及按机型追加的 IPTV/USB 等包及其依赖 | 仅所需 |
 | 内核模块 | 上述包的 kmod 依赖 | 仅所需 |
 
 需要在某次 CI 构建中额外产出全量用户态包或全量内核模块时，分别开启
@@ -97,7 +97,6 @@
 
 在每台设备自身 `DEVICE_PACKAGES` 之上，镜像会追加：
 
-- `luci-app-zte-iptv` —— ZTE 专用 IPTV 管理（二层桥接 / fw4 组播代理 / MSD Hub）
 - `luci-app-prism` —— 策略路由与 NPU TUN 直通控制器
 - `luci-app-fwupdate` —— 基于 GitHub Releases 的固件在线升级
 - `luci-theme-aurora` —— 外部主题，[eamonxg/luci-theme-aurora](https://github.com/eamonxg/luci-theme-aurora)
@@ -105,14 +104,38 @@
 - `luci-app-lucky` —— Lucky 的 LuCI 管理界面，[gdy666/luci-app-lucky](https://github.com/gdy666/luci-app-lucky)
 - `lucky` —— Lucky 主程序（端口转发 / DDNS / 反代 / ACME），同一仓库提供
 
-另外有两组固定追加的 LuCI 包，见[固定追加的 LuCI 包](#二固定追加的-luci-包)与
-[仅 USB 机型追加的包](#三仅-usb-机型追加的包)。
+固定追加的通用 LuCI 包见[固定追加的 LuCI 包](#二固定追加的-luci-包)，仅 USB 机型追加的包见
+[仅 USB 机型追加的包](#三仅-usb-机型追加的包)；IPTV 套件不再属于全局额外包，见下文。
 
 这些包由 `EXTRA_PACKAGES` 指定。外部仓库由
 [`scripts/prepare-tree.sh`](../scripts/prepare-tree.sh) 克隆到 `package/external/`，
 包扫描器会递归发现其中的 Makefile，无需手动登记每个包。
 
 `defconfig` 之后会逐个校验这些包没有被依赖裁剪掉，缺失即报错。
+
+### 仅光口机型安装的 IPTV 套件
+
+ZTE 专用 IPTV 管理（二层桥接 / fw4 组播代理 / MSD Hub）由 `luci-app-zte-iptv` 提供。
+它**不在全局 `EXTRA_PACKAGES` 中，也不能写成 `=y`**：`=y` 会进入所有机型共用的
+`root.orig-<board>`，让三款无光口的纯路由器也携带 IPTV。
+
+[`scripts/gen-config.py`](../scripts/gen-config.py) 把以下四个包固定写成 `CONFIG_PACKAGE_*=m`，
+只编出 `.apk` 进本地包仓库：
+
+| 包 | 作用 |
+| :--- | :--- |
+| `luci-app-zte-iptv` | IPTV 管理界面与控制程序（依赖 `luci-base`、`zte-iptv-msd`、`zte-iptv-omcproxy`） |
+| `luci-i18n-zte-iptv-zh-cn` | 上者的中文语言包（依赖 `luci-app-zte-iptv`） |
+| `zte-iptv-msd` | 组播 / FCC / RTSP 转 HTTP 单播的 MSD Hub |
+| `zte-iptv-omcproxy` | 纯 `firewall4` 的 IGMP / MLD 组播代理 |
+
+真正装入镜像靠 `CONFIG_TARGET_DEVICE_PACKAGES_*` 按机型 `apk add`，名单来自
+`IPTV_EXCLUDED_DEVICES` 的反集：当前仅 `zte_zxslc-sr1010`、`zte_zxslc-sr1010-max`、
+`zte_zxslc-sr7420` 三款无光口纯路由器排除，其余选中的光口机型追加
+`luci-app-zte-iptv` 与 `luci-i18n-zte-iptv-zh-cn`；`zte-iptv-msd`、`zte-iptv-omcproxy`
+由 `apk` 作为依赖从本地包仓库自动拉取。`zx279131/generic` 下的光猫机型（如
+`ruijie_t60g`）带光口，仍按光口机型安装。后续新增无光口纯路由器时必须同步
+`IPTV_EXCLUDED_DEVICES`。
 
 ### 固定 rootfs 槽位机型不装 lucky
 

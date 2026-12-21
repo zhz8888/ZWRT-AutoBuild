@@ -16,7 +16,7 @@ GitHub Actions 工作流每周自动运行一次，也可手动触发。它沿�
 
 - **双目标独立构建。** 矩阵中的独立作业分别构建并打包 `zte/zx279133` 与 `zx279131/generic`，两者互斥的 Kconfig 配置不能合并进同一份 `.config`。
 - **输入可追溯。** 构建前先将上游 `ref` 解析为完整 40 位提交哈希，供全部作业共用；外部仓库固定到工作流中的提交，上游提交记录在 Release 说明与 `BUILD-INFO.md` 中。
-- **克制的镜像，全量按需开启。** 固定追加的 LuCI 应用、仅 USB 机型的 CIFS/Samba 扩展与默认 Aurora 主题都按机型应用。需要全量用户态与内核模块仓库时，可通过手动参数开启。
+- **克制的镜像，全量按需开启。** 固定追加的通用 LuCI 应用、仅光口机型安装的 IPTV 套件、仅 USB 机型的 CIFS/Samba 扩展与默认 Aurora 主题都按机型应用。需要全量用户态与内核模块仓库时，可通过手动参数开启。
 - **软件源与更新签名。** apk 索引使用固定的 EC P-256 密钥签名，固件镜像、软件包压缩包与更新元数据由 Ed25519 发布清单保护。构建出的镜像中随附的新版 `fwupdate` 会强制验签；升级前提见[签名与验签](docs/SIGNING.md)。
 
 | 项目 | 当前配置 |
@@ -62,7 +62,7 @@ bash scripts/verify-release.sh /path/to/release-assets
 | 文档 | 内容 |
 | :--- | :--- |
 | [CI 流水线](docs/CI-PIPELINE.md) | 触发方式与参数、提交固化、作业结构、SDK 缓存、构建退出码、脚本分工 |
-| [软件包选择与镜像定制](docs/PACKAGE-SELECTION.md) | 编译范围、全机型与 USB 机型固定包、额外软件包、固定 rootfs 槽位限制、默认主题、孤立子选项清理 |
+| [软件包选择与镜像定制](docs/PACKAGE-SELECTION.md) | 编译范围、全机型通用包、仅光口机型的 IPTV 套件、仅 USB 机型的扩展、额外软件包、固定 rootfs 槽位限制、默认主题、孤立子选项清理 |
 | [上游修正补丁](docs/UPSTREAM-PATCHES.md) | 对上游源码应用的补丁、幂等处理，以及随 `next` 演进移除的旧补丁 |
 | [支持机型](docs/DEVICES.md) | 32 款机型的统一构建清单：机型名称、Profile、芯片 / 内存 / 闪存、接口规格、定义位置与固件刷机说明；实际信息以上游项目 README 为准 |
 | [发布产物与版本](docs/RELEASES.md) | Release 附件格式、`ci-artifact` 分支布局、发布命名、固件版本串、32 字节固件头限制 |

@@ -20,6 +20,16 @@ case "$ZWRT_TARGET" in
   *) echo "::error::不支持的 ZWRT_TARGET: ${ZWRT_TARGET}"; exit 1 ;;
 esac
 
+IPTV_BUILD_PACKAGES=(
+  luci-app-zte-iptv
+  luci-i18n-zte-iptv-zh-cn
+  zte-iptv-msd
+  zte-iptv-omcproxy
+)
+IPTV_LUCI_PACKAGES=(luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn)
+# 与 gen-config.py 的 IPTV_EXCLUDED_DEVICES 保持一致：三款无光口纯路由器。
+IPTV_EXCLUDED_DEVICES=(zte_zxslc-sr1010 zte_zxslc-sr1010-max zte_zxslc-sr7420)
+
 make defconfig
 
 rc=0
@@ -28,14 +38,15 @@ rc=0
 # EXTRA_PACKAGES 在 CI 里由工作流 env 提供；本地直跑时可能没设，
 # 用 :- 兜底避免 set -u 中断。空值时只校验 Bootstrap 主题。
 #
-# lucky 与 luci-app-lucky 例外：它们是 =m，单独在下方校验。
+# lucky / IPTV 套件例外：它们是 =m，单独在下方校验；即便本地旧命令仍把
+# IPTV 包写进 EXTRA_PACKAGES，也必须按 =m 检查，不能要求 =y。
 #
 # luci-theme-design 不在校验范围：它已由
 # scripts/patches/remove-luci-theme-design.patch 从 DEVICE_PACKAGES 移除，
 # 这里反过来要求它必须没有被选中（见下方单独校验）。
 for pkg in ${EXTRA_PACKAGES:-} luci-theme-bootstrap; do
   case "$pkg" in
-    luci-app-lucky|lucky) continue ;;
+    luci-app-lucky|lucky|luci-app-zte-iptv|luci-i18n-zte-iptv-zh-cn|zte-iptv-msd|zte-iptv-omcproxy) continue ;;
   esac
   if ! grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
     echo "::error::CONFIG_PACKAGE_${pkg} 被 defconfig 裁剪掉了（依赖不满足？）"
@@ -197,6 +208,15 @@ for pkg in luci-app-cifs-mount luci-i18n-cifs-mount-zh-cn \
   fi
 done
 
+# IPTV 套件只允许按机型安装：四个包都必须是 m。若写 =y 会进入共享
+# root.orig-<board>，三款无光口纯路由器也会被打进 IPTV 套件。
+for pkg in "${IPTV_BUILD_PACKAGES[@]}"; do
+  if ! grep -q "^CONFIG_PACKAGE_${pkg}=m$" .config; then
+    echo "::error::CONFIG_PACKAGE_${pkg} 不是 m；=y 会把 IPTV 套件带进纯路由器镜像"
+    rc=1
+  fi
+done
+
 # lucky 一族必须是 m（只编出 .apk 进包仓库），装进哪些机型由
 # CONFIG_TARGET_DEVICE_PACKAGES_* 决定。
 # 不能用 =y：=y 会进所有机型共用的 root.orig-<board>，而 luci-app-lucky
@@ -208,6 +228,33 @@ for pkg in luci-app-lucky lucky; do
     rc=1
   fi
 done
+
+# 按机型检查 IPTV：三款纯路由器不得出现任何 IPTV 包；其余选中的光口机型
+# 必须成对带上 luci-app-zte-iptv 与中文语言包（msd/omcproxy 由 apk 自动拉取）。
+iptv_devices_checked=0
+while IFS= read -r dev; do
+  [ -n "$dev" ] || continue
+  pkg_line=$(grep "^CONFIG_TARGET_DEVICE_PACKAGES_.*_DEVICE_${dev}=\"" .config || true)
+  excluded=0
+  for skip_dev in "${IPTV_EXCLUDED_DEVICES[@]}"; do
+    if [ "$dev" = "$skip_dev" ]; then excluded=1; break; fi
+  done
+  if [ "$excluded" -eq 1 ]; then
+    if grep -qE 'luci-app-zte-iptv|luci-i18n-zte-iptv|zte-iptv-(msd|omcproxy)' <<< "$pkg_line"; then
+      echo "::error::$dev 是无光口纯路由器，按机型包配置里不应出现 IPTV 套件"
+      rc=1
+    fi
+  else
+    iptv_devices_checked=$((iptv_devices_checked + 1))
+    for pkg in "${IPTV_LUCI_PACKAGES[@]}"; do
+      if ! grep -qw "$pkg" <<< "$pkg_line"; then
+        echo "::error::$dev 是光口机型，按机型包配置里缺少 ${pkg}"
+        rc=1
+      fi
+    done
+  fi
+done < <(grep -E '^CONFIG_TARGET_DEVICE_.*_DEVICE_.*=y$' .config | sed -E 's/^CONFIG_TARGET_DEVICE_.*_DEVICE_(.*)=y$/\1/')
+echo "已核对 ${iptv_devices_checked} 个选中光口机型的 IPTV 按机型包配置；纯路由器排除"
 
 # 按机型追加/移除包：只有带 USB 的机型该有 cifs-mount/samba4，
 # 非 LUCKY_EXCLUDED 的机型该有 lucky。

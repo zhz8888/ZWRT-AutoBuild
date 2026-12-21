@@ -21,13 +21,16 @@ name: ZWRT 自动构建
 # 大量无关模块，所以默认关闭，确需完整 kmod 仓库时用 build_all_kmods 开启。
 #
 # 每台设备的镜像会在其自身 DEVICE_PACKAGES 之上追加以下软件包：
-#   luci-app-zte-iptv、luci-app-prism、luci-app-fwupdate、
+#   luci-app-prism、luci-app-fwupdate、
 #   luci-theme-aurora（并设为默认 LuCI 主题）、luci-app-aurora-config
 # luci-theme-bootstrap 保持安装可切换；luci-theme-design 已由补丁移除。
 #
-# 另外由 scripts/gen-config.py 固定追加两组 LuCI 包：
+# 另外由 scripts/gen-config.py 管理以下附加 LuCI 包：
 #   * 全机型：luci-app-{diskman,ramfree,upnp} 及各自 zh-cn 语言包，
 #     外加 miniupnpd-nftables（与 firewall4 的 nftables 体系一致）
+#   * 仅光口 / 光猫机型：luci-app-zte-iptv 及中文语言包，另将 zte-iptv-{msd,omcproxy}
+#     依赖一起编成 =m，由 CONFIG_TARGET_DEVICE_PACKAGES_* 按机型 apk add。
+#     SR1010、SR1010 Max、SR7420 三款无光口纯路由器明确排除，不能直接写成 =y。
 #   * 仅带 USB 接口的 27 台 zte 机型：luci-app-{cifs-mount,samba4} 及语言包。
 #     这些包用 CONFIG_PACKAGE_*=m 只编译不进全局 rootfs，再通过
 #     CONFIG_TARGET_DEVICE_PACKAGES_* 按机型 apk add，避免污染无 USB 机型。
@@ -76,7 +79,7 @@ env:
   ZWRT_REPOSITORY: fxfall/ZWRT
   ZWRT_REF: ${{ github.event.inputs.ref || 'next' }}
   DEVICES_INPUT: ${{ github.event.inputs.devices }}
-  EXTRA_PACKAGES: luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky
+  EXTRA_PACKAGES: luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky
   AURORA_THEME_REPO: https://github.com/eamonxg/luci-theme-aurora.git
   # 外部包仓库固定到提交，避免同一 ZWRT 提交在不同时间构建出不同内容
   AURORA_THEME_REF: 1e0488f3e521e965a18e6ee7735085f01dd07019

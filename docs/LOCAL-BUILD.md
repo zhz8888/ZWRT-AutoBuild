@@ -70,7 +70,7 @@ bash scripts/install-firmware-signing-key.sh zwrt
 
 # 2. 生成配置（一次只能编一个 target；另一个 target 用独立源码树/输出目录）
 export ZWRT_TARGET=zte/zx279133        # 或 zx279131/generic
-export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
+export EXTRA_PACKAGES="luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
 # 固件版本号要用的两个变量。CI 里由工作流自动提供；
 # 本地直跑必须自己给，否则 gen-config.py 会报错退出。
 export ZWRT_SHA_SHORT=$(git -C zwrt rev-parse --short=12 HEAD)
@@ -164,7 +164,7 @@ distfeeds target 源问题，对应的四个旧补丁已删除。`scripts/patche
 
 ```bash
 export ZWRT_TARGET=zte/zx279133   # 另一个 target 用 zx279131/generic
-export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate \
+export EXTRA_PACKAGES="luci-app-prism luci-app-fwupdate \
 luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
 python3 scripts/gen-config.py zwrt
 ```
@@ -173,6 +173,11 @@ python3 scripts/gen-config.py zwrt
 单选，写两个只会保留最后一个）；不设 `ZWRT_TARGET` 时默认 `zte/zx279133`。
 工作流用 `python3 scripts/gen-config.py --matrix zwrt` 得到需要构建的 target 列表，
 再对每个矩阵项设置 `ZWRT_TARGET` 分别调用。
+
+IPTV 套件不通过 `EXTRA_PACKAGES` 传入：`gen-config.py` 固定把 `luci-app-zte-iptv`、
+`luci-i18n-zte-iptv-zh-cn` 及依赖 `zte-iptv-msd`、`zte-iptv-omcproxy` 写成 `=m`，
+仅由 per-device 列表安装到光口机型；三款无光口纯路由器（SR1010、SR1010 Max、SR7420）
+不会安装。即使本地旧命令仍把 `luci-app-zte-iptv` 写进 `EXTRA_PACKAGES`，也只会按 `=m` 处理。
 
 > **每个 target 用独立源码树**：同一棵树先后切换 target 可以各自编过，但 OpenWrt 的
 > `bin/packages`、`build_dir` 是跨配置共享的，第二个 target 的产物可能带上前一目标残留的
@@ -204,7 +209,7 @@ bash scripts/validate-config.sh zwrt
 该脚本做以下校验与整理：
 
 1. `make defconfig` 展开完整配置
-2. 确认 `EXTRA_PACKAGES` 没被依赖裁剪，且 `luci-theme-design` 确实缺席；按 `ZWRT_TARGET` 统计实际启用的机型符号
+2. 确认 `EXTRA_PACKAGES` 没被依赖裁剪、IPTV 四包均为 `=m` 且只追加到光口机型，确认 `luci-theme-design` 确实缺席；按 `ZWRT_TARGET` 统计实际启用的机型符号
 3. 确认 `usign` 被选中且 `fwupdate` 的内嵌公钥已经铺设
 4. 确认防火墙只有 `firewall4`（`firewall` 与 `firewall4` 都
    `PROVIDES:=uci-firewall`，同时存在会让镜像打包报冲突）

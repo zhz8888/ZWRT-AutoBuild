@@ -143,6 +143,36 @@ USB_DEVICES = [
 ]
 
 # ---------------------------------------------------------------------------
+# 仅光口 / 光猫机型安装的 ZTE IPTV 套件。
+#
+# SR1010、SR1010 Max 与 SR7420 是无光口的纯路由器，不应携带 IPTV 套件。
+# IPTV 相关包必须先用 =m 只编出 .apk，再由 per-device 列表 apk add：
+#   * =y 会进入所有机型共用的 root.orig-<board>，纯路由器也会被打进镜像；
+#   * luci-app-zte-iptv 的 LUCI_DEPENDS 依赖 zte-iptv-omcproxy 与 zte-iptv-msd，
+#     中文语言包则依赖 luci-app-zte-iptv，因此把整组都显式标为 =m。
+#
+# 新增无光口纯路由器时必须同步 IPTV_EXCLUDED_DEVICES；其余机型（含同样带
+# 光口的 zx279131/generic ruijie_t60g）默认按光口机型处理。
+# ---------------------------------------------------------------------------
+IPTV_LUCI_PACKAGES = [
+    "luci-app-zte-iptv",
+    "luci-i18n-zte-iptv-zh-cn",
+]
+
+IPTV_RUNTIME_PACKAGES = [
+    "zte-iptv-msd",
+    "zte-iptv-omcproxy",
+]
+
+IPTV_BUILD_PACKAGES = IPTV_LUCI_PACKAGES + IPTV_RUNTIME_PACKAGES
+
+IPTV_EXCLUDED_DEVICES = [
+    "zte_zxslc-sr1010",
+    "zte_zxslc-sr1010-max",
+    "zte_zxslc-sr7420",
+]
+
+# ---------------------------------------------------------------------------
 # 不装 lucky 的机型。
 #
 # lucky 与 luci-app-lucky 由 EXTRA_PACKAGES 提供，但只编成 =m（见 main()
@@ -455,8 +485,8 @@ def main() -> int:
         "CONFIG_PACKAGE_luci-theme-bootstrap=y",
         "# CONFIG_PACKAGE_luci-theme-design is not set",
     ]
-    # lucky 一族单独处理：从全局 =y 改成 =m（只编出 .apk），
-    # 再按机型 apk add，这样 SR1010 可以不带它们。
+    # lucky 与 IPTV 套件单独处理：从全局 =y 改成 =m（只编出 .apk），
+    # 再按机型 apk add，这样 SR1010 可以不带 lucky，三款纯路由器也不带 IPTV。
     #
     # 为什么不能用「全局 =y + 按机型 -lucky」：luci-app-lucky 的
     # LUCI_DEPENDS 里写死了 +lucky，lucky 是它的硬依赖。打包时
@@ -464,10 +494,15 @@ def main() -> int:
     # `-$(apk_target) del ...`，开头的减号把失败静默忽略，构建继续
     # 往下跑、rootfs 里 lucky 还在，最后仍然超槽位。
     #
-    # 现在两包都只在包仓库里备好，由 LUCKY_EXCLUDED_DEVICES 决定排除哪些机型。
+    # 现在 lucky 两包只在包仓库里备好，由 LUCKY_EXCLUDED_DEVICES 决定排除哪些机型。
+    # IPTV 同理：即便调用方仍把相关包写进 EXTRA_PACKAGES，也只能是 =m，绝不能 =y。
     lucky_pkgs = {"luci-app-lucky", "lucky"}
-    lines += [f"CONFIG_PACKAGE_{p}=m" for p in extras if p in lucky_pkgs]
-    lines += [f"CONFIG_PACKAGE_{p}=y" for p in extras if p not in lucky_pkgs]
+    module_pkgs = lucky_pkgs | set(IPTV_BUILD_PACKAGES)
+    lines += [f"CONFIG_PACKAGE_{p}=m" for p in extras if p in module_pkgs]
+    lines += [f"CONFIG_PACKAGE_{p}=y" for p in extras if p not in module_pkgs]
+    # IPTV 四包始终显式编成模块；若旧调用方仍传进 EXTRA_PACKAGES，上面已输出 =m，
+    # 这里按名单去重，避免同一符号出现两次。
+    lines += [f"CONFIG_PACKAGE_{p}=m" for p in IPTV_BUILD_PACKAGES if p not in extras]
 
     # 全机型都装的三个语言包及其本体。
     lines += [f"CONFIG_PACKAGE_{p}=y" for p in GLOBAL_LUCI_APPS]
@@ -498,13 +533,17 @@ def main() -> int:
     # DEVICE_EXTRA_PACKAGES 会读它，打包该机型 rootfs 时 apk add
     # （见 include/image.mk 的 mkfs_packages_add）。
     #
-    #   USB 机型          → cifs-mount / samba4 一簇
-    #   非 LUCKY_EXCLUDED  → lucky 与 luci-app-lucky（两包都只在包仓库里，
-    #                       见 lucky_pkgs 处注释）
+    #   USB 机型            → cifs-mount / samba4 一簇
+    #   非 IPTV_EXCLUDED    → luci-app-zte-iptv 及其中文语言包（仅光口机型；
+    #                         msd/omcproxy 依赖由 apk 从本地仓库自动补齐）
+    #   非 LUCKY_EXCLUDED   → lucky 与 luci-app-lucky（两包都只在包仓库里，
+    #                          见 lucky_pkgs 处注释）
     per_device: dict[str, list[str]] = {}
     for d in devices:
         if d in USB_DEVICES:
             per_device.setdefault(d, []).extend(USB_LUCI_PACKAGES)
+        if d not in IPTV_EXCLUDED_DEVICES:
+            per_device.setdefault(d, []).extend(IPTV_LUCI_PACKAGES)
         if d not in LUCKY_EXCLUDED_DEVICES:
             per_device.setdefault(d, []).extend(["luci-app-lucky", "lucky"])
     for d, pkgs in per_device.items():
@@ -518,6 +557,8 @@ def main() -> int:
         print("未选中、跳过 USB 专属包: %s" % " ".join(skipped))
     if LUCKY_EXCLUDED_DEVICES:
         print("不装 lucky 的机型: %s" % " ".join(LUCKY_EXCLUDED_DEVICES))
+    if IPTV_EXCLUDED_DEVICES:
+        print("不装 IPTV 的纯路由器: %s" % " ".join(IPTV_EXCLUDED_DEVICES))
 
     (root / ".config").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
