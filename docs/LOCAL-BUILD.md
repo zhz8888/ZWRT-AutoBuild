@@ -12,7 +12,8 @@
 
 ### 磁盘
 
-全量构建（当前 15 个机型 + 全部 kmod）占用约 **15 GB**，其中：
+上游 next/v4.0 共两个 target、31 款机型（`zte/zx279133` 30 款、`zx279131/generic` 1 款），
+必须分别生成配置和构建。下面是 master 时代单 target 全量构建的历史占用，仅作磁盘规划参考：
 
 | 目录 | 用途 | 实测占用 |
 | :--- | :--- | ---: |
@@ -58,10 +59,11 @@ OpenWrt 的 `scripts/localmirrors` 可指定源码包镜像的优先顺序。实
 
 ```bash
 # 先把分支名解析成 40 位哈希，避免编译数小时内上游漂移
-SHA=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/master | cut -f1)
-git clone --depth 1 https://github.com/fxfall/ZWRT.git zwrt
+SHA=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next | cut -f1)
+git init zwrt
+git -C zwrt remote add origin https://github.com/fxfall/ZWRT.git
 git -C zwrt fetch --depth 1 origin "$SHA"
-git -C zwrt checkout "$SHA"
+git -C zwrt checkout --detach "$SHA"
 ```
 
 为什么必须固定：编译耗时数小时，期间上游推送新提交会让产物与记录的哈希对不上，
@@ -102,51 +104,61 @@ bash scripts/apply-patches.sh zwrt
 bash scripts/install-firmware-signing-key.sh zwrt
 ```
 
-`scripts/patches/` 下的补丁修正内核 7.3 路径与模块声明、luci 缺少
-`BuildPackage`、target feed 404 以及默认主题等问题：
+上游 next（v4.0）已修复 master 时代内核 7.3 的 kmod FILES/DEPENDS 缺陷和
+distfeeds target 源问题，对应的四个旧补丁已删除。`scripts/patches/` 下当前保留：
 
-- **内核 7.3 目录调整**：ZWRT 的 kmod 定义仍指向 `lib/` 旧路径，
-  **跳过这一步会导致整个 `package/kernel/linux` 失败，所有机型镜像都产不出来**
-  ——一个 kmod 拖垮整次构建。
-- **移除 `luci-theme-design`**：它被写死在 `DEVICE_PACKAGES` 里，只改 `.config`
-  会被 `defconfig` 拉回。补丁同时删掉把默认主题指向 design 的
-  `99-zx279133-theme`。
+- **补齐 `BuildPackage` 调用**（`fix-luci-missing-buildpackage.patch`）：next 有
+  13 个 luci 包（含本仓库额外使用的 `luci-app-fwupdate` 与 `luci-app-zte-iptv`）
+  只有注释没有真正的 `$(eval $(call BuildPackage,...))`，包系统扫不到它们，
+  镜像打包会直接失败。
+- **移除 `luci-theme-design`**（`remove-luci-theme-design.patch`）：它被写死在
+  `zte` 与 `zx279131` 的 `DEVICE_PACKAGES` 里，只改 `.config` 会被 `defconfig`
+  拉回。补丁同时删掉把默认主题指向 design 的 `99-zx279133-theme`。
 - **固件在线升级验签**：`fix-fwupdate-verify-signed-releases.patch` 让 `fwupdate`
-  依赖 `usign`，按内置 Ed25519 公钥验证签名清单与 `profiles.json`，并按本机板名
-  选择镜像。紧随其后的铺设脚本把仓库公钥写入 `fwupdate` 包；公钥内容单独存放，
-  轮换时只需替换 `keys/firmware-signing.pub`，不必重写补丁。
+  依赖 `usign`，按内置 Ed25519 公钥验证签名清单，**按运行目标的 `DISTRIB_TARGET`
+  选择 `profiles.json` 或 `profiles-<目标ID>.json`**，兼容解析 v4.0 与旧 Weekly
+  版本串，并按本机板名选择镜像。紧随其后的铺设脚本把仓库公钥写入 `fwupdate` 包；
+  公钥内容单独存放，轮换时只需替换 `keys/firmware-signing.pub`，不必重写补丁。
 
 补丁脚本是幂等的：已应用则跳过，上游改动导致冲突则明确报错而非静默跳过。
 
 ### 5. 生成配置
 
 ```bash
+export ZWRT_TARGET=zte/zx279133   # 另一个 target 用 zx279131/generic
 export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate \
 luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
 python3 scripts/gen-config.py zwrt
 ```
 
-三个开关，**默认值都是关闭**（与 CI 保持一致）：
+`gen-config.py` 一次只生成一个 target 的 `.config`（OpenWrt 的 TARGET 是 Kconfig
+单选，写两个只会保留最后一个）；不设 `ZWRT_TARGET` 时默认 `zte/zx279133`。
+工作流用 `python3 scripts/gen-config.py --matrix zwrt` 得到需要构建的 target 列表，
+再对每个矩阵项设置 `ZWRT_TARGET` 分别调用。
+
+> **每个 target 用独立源码树**：同一棵树先后切换 target 可以各自编过，但 OpenWrt 的
+> `bin/packages`、`build_dir` 是跨配置共享的，第二个 target 的产物可能带上前一目标残留的
+> 包（实测同一树先 zte 后 zx279131，feeds 包计数从 243 变为 246）。CI 的矩阵 job 使用
+> 相互独立的干净 runner，本地要得到可复现的每目标归档，也应为两个 target 各准备一份
+> 源码树（或至少 `make dirclean` 后重新 prepare）。
+
+配置开关：
 
 | 变量 | 默认 | 作用 |
 | :--- | :--- | :--- |
+| `ZWRT_TARGET` | `zte/zx279133` | 本次构建的 target：`zte/zx279133` 或 `zx279131/generic` |
 | `BUILD_ALL_PACKAGES` | 关 | 开 `CONFIG_ALL`，拉入 feeds 里上千个包 |
 | `BUILD_ALL_KMODS` | 关 | 开 `CONFIG_ALL_KMODS`，全量编内核模块 |
-| `DEVICES_INPUT` | 空 | 只编指定机型（空格分隔），留空为全部 |
+| `DEVICES_INPUT` | 空 | 只编指定机型（空格分隔），留空为当前 target 全部；不能混入另一 target 的 slug |
 
-**不要轻易开 `BUILD_ALL_KMODS`**。内核 7.3 把若干模块改成内置或拆成多个
-`.ko`，而 ZWRT 的 FILES/DEPENDS 声明没跟上，全量编会逐个撞到，已发现的有：
-
-- `dma-buf`：`dma-shared-buffer.ko` 已并入 `dma-buf.o`（obj-y 内置）
-- `libie` / `libeth`：内核拆成 `libie_adminq` / `libie_fwlog` / `libeth_xdp`
-- `sound-core`：`snd-compress.ko` 因 `CONFIG_SOUND` 未开而不产出
-- `iio-bme680`、`phy-airoha-en8811h`、`ixgbe`：FILES/DEPENDS 不全
-
-这些缺陷都不影响固件本身，只在全量编 kmod 时阻断构建。
+上游 next 已修复 master 时代内核 7.3 的 kmod 声明缺陷；全量编仍会拉入大量与
+光猫无关的模块并拖长构建，所以默认只编 `DEVICE_PACKAGES` 所需。
+版本号环境变量 `ZWRT_SHA_SHORT`、`BUILD_DATE` 仍必须提供（CI 自动写入）。
 
 ### 6. 校验配置并 defconfig
 
 ```bash
+export ZWRT_TARGET=zte/zx279133   # 与生成配置时相同
 export ZWRT_DEVICES="<gen-config 打印出的机型列表>"
 bash scripts/validate-config.sh zwrt
 ```
@@ -154,7 +166,7 @@ bash scripts/validate-config.sh zwrt
 该脚本做以下校验与整理：
 
 1. `make defconfig` 展开完整配置
-2. 确认 `EXTRA_PACKAGES` 没被依赖裁剪，且 `luci-theme-design` 确实缺席
+2. 确认 `EXTRA_PACKAGES` 没被依赖裁剪，且 `luci-theme-design` 确实缺席；按 `ZWRT_TARGET` 统计实际启用的机型符号
 3. 确认 `usign` 被选中且 `fwupdate` 的内嵌公钥已经铺设
 4. 确认防火墙只有 `firewall4`（`firewall` 与 `firewall4` 都
    `PROVIDES:=uci-firewall`，同时存在会让镜像打包报冲突）
@@ -216,12 +228,17 @@ vermagic 是内核配置的 md5。分两次编译会得到不同 vermagic，kmod
 ### 9. 收集与打包
 
 ```bash
-bash scripts/collect-images.sh zwrt out/images
-bash scripts/pack-packages.sh zwrt dist
+export ZWRT_TARGET=zte/zx279133   # 或 zx279131/generic，单独一次构建/收集/打包
+bash scripts/collect-images.sh zwrt "out/images/$ZWRT_TARGET"
+bash scripts/pack-packages.sh zwrt "dist/$ZWRT_TARGET"
 ```
 
-`pack-packages.sh` 产出两种形态：Release 用的 `tar.gz` 压缩包（内部结构与
-OpenWrt 软件源一致），以及 ci-artifact 分支用的原始 `.apk`。
+`pack-packages.sh` 为当前 target 产出两种形态：Release 用的 `tar.gz` 压缩包
+（文件名带 `<目标ID>`，内部结构与 OpenWrt 软件源一致），以及 ci-artifact 分支用的
+原始 `.apk`（`packages/` 与 `kmods/<内核版本>-<发布号>-<vermagic>/`）。
+`compose-release.sh` 负责把多个目标目录展平；`publish-branch.sh` 按
+`packages/<board>/<subtarget>/build-meta.env` 读取每个目标的 vermagic 后写入分支。
+完整本地发布模拟可把两个目标产物放到同一根目录：`out/release/{images,packages}/<board>/<subtarget>/`。
 
 ### 10. 签名与验证发布（本地）
 
@@ -246,51 +263,59 @@ bash scripts/verify-release.sh out/release-assets
 
 ## 三、验收标准
 
-一次成功的构建应满足：
+上游 next（v4.0）有两个独立 target，不能用一份 .config 同时完成。一次成功的
+本地构建（以及 CI 对应矩阵 job）应满足：
 
-| 项目 | 参考值（历史 14 机型实测，当前为 15 款） |
-| :--- | :--- |
+- 针对的 `ZWRT_TARGET` 配置生成/校验通过，`.config` 里只有该 target 的 TARGET/SUBTARGET
+  符号且实际启用的机型数与源码树扫描结果一致（`zte/zx279133` 30 款、`zx279131/generic` 1 款）。
+- `make world` 后对应输出目录 `bin/targets/<board>/<subtarget>/` 产出该 target 的镜像与
+  `profiles.json`、`*.manifest`、`*.buildinfo`；无 sysupgrade 的仅内存版机型只有 `initramfs.itb` 属正常。
+- `zwrt-packages-<目标ID>-*.tar.gz` 与 `zwrt-kmods-<目标ID>-*.tar.gz` 均存在；原始包目录
+  `kmods/<内核版本>-<发布号>-<vermagic>/` 中每个 kmod 的 vermagic 与同目标镜像一致。
+- `sha256sums.txt` 覆盖全部固件、压缩包、公钥与按目标的 profiles/buildinfo 元数据。
+
+> 下表是 master 时代 14 机型单 target 全量构建的历史记录，**不是 next/v4.0 的验收数量**。
+> v4.0 的 31 款机型分布在两个 target，且上游大量机型默认只出 initramfs，实际数量以
+> 本次构建的 job 摘要、Release 清单与 `BUILD-INFO.md` 为准。
+
+| 历史项目（master/14 机型口径） | 当时实测 |
+| :--- | ---: |
 | 机型镜像 `*-squashfs-sysupgrade.bin` | 12 个，每个约 30 MB |
-| initramfs `*-initramfs.itb` | 14 个（全部机型） |
+| initramfs `*-initramfs.itb` | 14 个 |
 | target 目录 apk | 162 个 |
 | kmod 包 | 145 个 |
 | feeds 包 | 177 个（base 138 / luci 29 / packages 10） |
 | `bin/` 总占用 | 约 818 MB |
 
-两个机型只有 initramfs 没有 sysupgrade 镜像是**正常的**：
-
-- `zte_g7615` 是 ZX279132（非 133 子目标）
-- `zte_g7715v5` 的 profile 里 `IMAGES :=` 显式留空，SPI-NAND 分区待
-  SecBoot 验证
-
-固件内容可用 `unsquashfs` 抽查。例：验证 G7615V2 的 WiFi 驱动是否打入：
-
-```bash
-tar xf bin/targets/zte/zx279133/immortalwrt-zte-zx279133-zte_g7615v2-squashfs-sysupgrade.bin
-unsquashfs -l -d /dev/null sysupgrade-*/root | grep -E "mt_wifi\.ko|mt7916"
-```
-
-应能看到 `lib/modules/7.3.7/mt_wifi.ko` 与 `lib/firmware/mt7916_patch_e1_hdr.bin`。
-
----
+固件内容可用 `unsquashfs` 抽查；`bin/targets/zte/zx279133/` 与
+`bin/targets/zx279131/generic/` 是两个独立输出目录，后者的文件名前缀为
+`zwrt-v4.0-...-zx279131-generic-...`，前者中 ZX279132 机型的文件名按上游规则
+带 `zx279132` 前缀但仍位于 `bin/targets/zte/zx279133/`。
 
 ## 四、常见故障
 
-### `kmod-fs-nfs-common-rpcsec is missing dependencies: krb5.ko`
+### 内核 kmod 的 `module ... is missing` / `krb5.ko` 依赖错误
 
-内核 7.3 把 krb5 拆成独立模块，上游 FILES 未更新。已由
-`fix-kernel-7.3-krb5-module.patch` 修正，确认补丁已应用即可。
+master 时代内核 7.3 的 FILES/DEPENDS 问题（crc/math 子目录、netfs 内置、krb5 拆分）
+已在上游 next 的 kmod 定义中修复，本仓库不再携带这些补丁。若在旧 master 源码上
+复现，应改用 next 分支（`ref: next`）或从归档 tag 取回旧补丁，不要套用到 next。
 
-### `module ... is missing` 导致 package/kernel/linux 整体失败
+### `CONFIG_PACKAGE_xxx 被 defconfig 裁剪掉了` / 缺少 luci 包
 
-同类问题，内核 7.3 把 `lib/` 下代码移进子目录（`math/` `crc/` `crypto/`）。
-已由 `fix-kernel-7.3-crc-paths.patch` 与 `fix-kernel-7.3-netfs-module.patch`
-修正。
+先确认 `scripts/apply-patches.sh zwrt` 已成功应用 `fix-luci-missing-buildpackage.patch`
+（next 有 13 个 luci 包缺 `BuildPackage` 调用），并确认 `prepare-tree.sh` 已克隆外部主题
+与 lucky 仓库、`feeds install -a` 成功。再检查该包在 `ZWRT_TARGET` 当前 target 是否受支持。
+
+### `ZWRT_TARGET=... 不是受支持的 target` 或机型不属于当前 target
+
+上游 next 的 `zte/zx279133` 与 `zx279131/generic` 互斥：设置正确的 `ZWRT_TARGET`，
+不要在一个 `DEVICES_INPUT` 中混合两个 target 的机型。CI 会用
+`gen-config.py --matrix` 自动拆成两个矩阵 job。
 
 ### `PACKAGE_xxx: recursive dependency detected!`
 
-kconfig 的既有告警，涉及 softethervpn5、tinyfecvpn、uanytun、kmod-vhost-net
-等与光猫无关的包。**不影响构建**，`defconfig` 仍会正常写出配置。
+kconfig 的既有告警，涉及部分与本仓库固件无关的 feeds 包。**不影响构建**，
+`defconfig` 仍会正常写出配置；以 `validate-config.sh` 的 `::error::` 为准。
 
 ### `unbound variable: GITHUB_OUTPUT` / `ZWRT_DEVICES`
 
@@ -310,14 +335,13 @@ kconfig 的既有告警，涉及 softethervpn5、tinyfecvpn、uanytun、kmod-vho
 注意 `knot-resolver_dnstap=y` **不在此列**：它是上游源码的编译开关
 （`default y` 且不依赖本体包），关掉会改变源码编译行为。
 
----
-
 ## 五、增量构建
 
 改动机型定义或软件包后，不必重来一遍：
 
 ```bash
-# 只重新生成配置
+# 只重新生成配置（确保 ZWRT_TARGET 与当前源码树/产物匹配）
+export ZWRT_TARGET=zte/zx279133   # 或 zx279131/generic
 python3 scripts/gen-config.py zwrt
 bash scripts/validate-config.sh zwrt
 

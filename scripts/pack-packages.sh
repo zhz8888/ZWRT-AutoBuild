@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # 整理编译产出的软件包，同时产出两种形态：
 #
-#   <输出目录>/zwrt-packages-<架构>-<日期>.tar.gz          全量用户态软件包仓库压缩包
-#   <输出目录>/zwrt-kmods-<内核版本>-<架构>-<日期>.tar.gz  全量内核模块仓库压缩包
-#   <输出目录>/kmods/<内核版本>/*.apk                      内核模块原始包（供 ci-artifact 分支）
-#   <输出目录>/target/*.apk                                Target 软件包原始包（供 ci-artifact 分支）
+#   <输出目录>/zwrt-packages-<目标ID>-<架构>-<日期>.tar.gz
+#   <输出目录>/zwrt-kmods-<目标ID>-<内核版本>-<架构>-<日期>.tar.gz
+#   <输出目录>/packages/*.apk + packages.adb + index.json   Target 软件包原始包（供 ci-artifact 分支）
+#   <输出目录>/kmods/<内核版本>-<发布号>-<vermagic>/*.apk   内核模块原始包（供 ci-artifact 分支）
 #
 # 用法: pack-packages.sh <ZWRT 源码目录> <输出目录>
+# 环境变量 ZWRT_TARGET 指定要打包的 target（默认 zte/zx279133）。
+# 每个 target 单独执行一次（各自的 vermagic 不同，不能混在一个目录）。
 #
 # 压缩包内部结构与 OpenWrt 软件源保持一致：
 #   packages 包内为 <架构>/<feed>/
@@ -36,9 +38,15 @@ if [ "$DIST" = "/" ] || [ "$DIST" = "$CALLER_PWD" ] || [ "$DIST" = "$ROOT" ] || 
   exit 1
 fi
 
+ZWRT_TARGET="${ZWRT_TARGET:-zte/zx279133}"
+case "$ZWRT_TARGET" in
+  zte/zx279133|zx279131/generic) ;;
+  *) echo "::error::不支持的 ZWRT_TARGET: $ZWRT_TARGET"; exit 1 ;;
+esac
+TARGET_ID="${ZWRT_TARGET//\//-}"
 ARCH="aarch64_cortex-a53"
-TDIR="$ROOT/bin/targets/zte/zx279133"
-STAGE="${RUNNER_TEMP:-/tmp}/zwrt-stage"
+TDIR="$ROOT/bin/targets/$ZWRT_TARGET"
+STAGE="${RUNNER_TEMP:-/tmp}/zwrt-stage-$TARGET_ID"
 
 cd "$ROOT"
 rm -rf "$STAGE" "$DIST"
@@ -63,16 +71,23 @@ fi
 # 与 immortalwrt 官方格式一致：<内核版本>-<发布号>-<vermagic>
 krel=$(sed -n 's/^LINUX_RELEASE?*= *//p' include/kernel-version.mk 2>/dev/null | head -1)
 krel=${krel:-1}
-vermagic=$(cat "$ROOT/build_dir/target-*/linux-*/linux-*/.vermagic" 2>/dev/null | head -1 || true)
+# build_dir/target-<arch>/linux-<board>_<subtarget>/linux-<版本>/.vermagic。
+# 必须按当前 target 精确取，不能通配所有 linux-*：同一源码树先后构建两个 target 时
+# 两个 vermagic 都会留在 build_dir，取错会把 kmods 挂到另一目标的内核上。
+TARGET_CONF="${ZWRT_TARGET//\//_}"
+vermagic=$(cat "$ROOT"/build_dir/target-*/"linux-${TARGET_CONF}"/linux-*/.vermagic 2>/dev/null | head -1 || true)
 if [ -z "$vermagic" ]; then
-  # 编译产物目录名随架构变化，退化为查找任意 .vermagic
-  vermagic=$(find "$ROOT/build_dir" -name .vermagic -type f -print -quit 2>/dev/null | xargs -r cat | head -1 || true)
+  # 目录名随架构/内核版本变化时退化为在当前 target 的内核构建目录里找
+  vermagic=$(find "$ROOT/build_dir" -path "*/linux-${TARGET_CONF}/linux-*/.vermagic" -name .vermagic -type f -print -quit 2>/dev/null | xargs -r cat | head -1 || true)
 fi
 vermagic=${vermagic:-unknown}
+KMOD_DIR="$kver-$krel-$vermagic"
 
+echo "目标: $ZWRT_TARGET"
 echo "内核版本: $kver"
 echo "发布号: $krel"
 echo "vermagic: $vermagic"
+echo "ZWRT_TARGET=$ZWRT_TARGET" >> "$ENVFILE"
 echo "ZWRT_KVER=$kver"         >> "$ENVFILE"
 echo "ZWRT_KREL=$krel"         >> "$ENVFILE"
 echo "ZWRT_VERMAGIC=$vermagic" >> "$ENVFILE"
@@ -191,14 +206,14 @@ if ! ls "$STAGE/packages/$ARCH/target"/kernel-*.apk >/dev/null 2>&1; then
 fi
 echo "内核包: $(ls "$STAGE/packages/$ARCH/target"/kernel-*.apk | wc -l) 个"
 
-# 压缩包形态（供 Release 使用）
-tar -C "$STAGE/packages" -cf - . | gzip -9n > "$DIST/zwrt-packages-$ARCH-$stamp.tar.gz"
-tar -C "$STAGE/kmods"    -cf - . | gzip -9n > "$DIST/zwrt-kmods-$kver-$ARCH-$stamp.tar.gz"
+# 压缩包形态（供 Release 使用；文件名带目标 ID，两个 target 的包不重名）
+tar -C "$STAGE/packages" -cf - . | gzip -9n > "$DIST/zwrt-packages-$TARGET_ID-$ARCH-$stamp.tar.gz"
+tar -C "$STAGE/kmods"    -cf - . | gzip -9n > "$DIST/zwrt-kmods-$TARGET_ID-$kver-$ARCH-$stamp.tar.gz"
 
 # 原始包形态（供 ci-artifact 分支，可直接作为软件源使用）
-cp -a "$STAGE/kmods" "$DIST/kmods"
-mkdir -p "$DIST/target"
-cp -a "$STAGE/packages/$ARCH/target/." "$DIST/target/"
+mkdir -p "$DIST/packages" "$DIST/kmods/$KMOD_DIR"
+cp -a "$STAGE/kmods/$kver/." "$DIST/kmods/$KMOD_DIR/"
+cp -a "$STAGE/packages/$ARCH/target/." "$DIST/packages/"
 
 # 公钥随产物一起发布：旧镜像没有内置这把公钥时，用户可手动放入
 # /etc/apk/keys/ 以信任本仓库。同一次构建的镜像已自动包含它。
@@ -211,6 +226,7 @@ fi
 # （环境变量不共享），写进产物目录随 artifact 一起上传，
 # 供 release 与分支发布步骤读取。
 {
+  echo "ZWRT_TARGET=$ZWRT_TARGET"
   echo "ZWRT_KVER=$kver"
   echo "ZWRT_KREL=$krel"
   echo "ZWRT_VERMAGIC=$vermagic"

@@ -2,11 +2,17 @@
 # 收集编译产出的固件镜像与元数据，放入指定的输出目录。
 #
 # 用法: collect-images.sh <ZWRT 源码目录> <输出目录>
+# 环境变量 ZWRT_TARGET 指定要收集的 target（默认 zte/zx279133）。
 set -euo pipefail
 
 CALLER_PWD="$(pwd)"
 
 ROOT="$(cd "${1:?用法: collect-images.sh <ZWRT 源码目录> <输出目录>}" && pwd)"
+ZWRT_TARGET="${ZWRT_TARGET:-zte/zx279133}"
+case "$ZWRT_TARGET" in
+  zte/zx279133|zx279131/generic) ;;
+  *) echo "::error::不支持的 ZWRT_TARGET: $ZWRT_TARGET"; exit 1 ;;
+esac
 OUT_ARG="${2:?用法: collect-images.sh <ZWRT 源码目录> <输出目录>}"
 case "$OUT_ARG" in
   /*) OUT_DIR="$OUT_ARG" ;;
@@ -24,7 +30,7 @@ if [ "$OUT" = "/" ] || [ "$OUT" = "$CALLER_PWD" ] || [ "$OUT" = "$ROOT" ] || [ "
   exit 1
 fi
 
-BIN="$ROOT/bin/targets/zte/zx279133"
+BIN="$ROOT/bin/targets/$ZWRT_TARGET"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -37,7 +43,7 @@ if [ -d "$BIN" ]; then
 fi
 
 count=$(find "$OUT" -type f | wc -l)
-echo "共收集到 $count 个文件"
+echo "[$ZWRT_TARGET] 共收集到 $count 个文件"
 ls -lh "$OUT" || true
 
 # 只统计真正的固件镜像。元数据（*.buildinfo / profiles.json）在镜像缺失时

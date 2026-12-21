@@ -4,11 +4,15 @@
 # 用法: compose-release.sh <产物根目录> <发布标签> <发布名称>
 #
 # GitHub Release 的附件是扁平的，因此把子目录中的文件全部移动到根目录。
-# 固件（.bin/.itb）与压缩包（.tar.gz）文件名互不冲突。
+# 固件（.bin/.itb）与压缩包（.tar.gz）文件名已带目标标识，互不冲突。
+# 元数据文件（profiles.json / *.buildinfo）来自多个 target 时会重名：
+# 主目标 zte/zx279133 沿用原文件名（旧脚本兼容），其余目标加 <目标ID>- 前缀。
 set -euo pipefail
 
 # CI 之外（本地复现）没有 GITHUB_OUTPUT，直接引用会让 set -u 报错中断。
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
+PRIMARY_TARGET="${ZWRT_PRIMARY_TARGET:-zte/zx279133}"
+PRIMARY_ID="${PRIMARY_TARGET//\//-}"
 
 ASSET_ARG="${1:?用法: compose-release.sh <产物根目录> <发布标签> <发布名称>}"
 case "$ASSET_ARG" in
@@ -36,13 +40,42 @@ NAME="${3:?用法: compose-release.sh <产物根目录> <发布标签> <发布�
 echo "tag=$TAG" >> "$OUTPUT"
 echo "name=$NAME" >> "$OUTPUT"
 
-# 只展平需要发布的文件；packages/ 下的 kmods/ 与 target/ 是给 ci-artifact 分支用的
-# 原始包，不进 Release，直接丢弃以免污染附件列表。
-find "$ASSETS" -mindepth 2 -type f \
-  \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' \
+# 先把各目标目录（images/<board>/<subtarget>/、packages/<board>/<subtarget>/）中
+# 的发布文件搬到根目录。元数据重名时按目标加前缀，避免后一个 target 覆盖前一个。
+while IFS= read -r -d '' f; do
+  rel="${f#"$ASSETS"/}"
+  case "$rel" in
+    images/*/*/*)
+      rest="${rel#images/}"; target="${rest%/*}"; base="${rel##*/}" ;;
+    packages/*/*/*)
+      rest="${rel#packages/}"; target="${rest%/*}"; base="${rel##*/}" ;;
+    *) continue ;;
+  esac
+  target_id="${target//\//-}"
+  dest="$ASSETS/$base"
+  case "$base" in
+    profiles.json)
+      if [ "$target" != "$PRIMARY_TARGET" ]; then dest="$ASSETS/profiles-$target_id.json"; fi ;;
+    config.buildinfo|feeds.buildinfo|version.buildinfo)
+      if [ "$target" != "$PRIMARY_TARGET" ]; then dest="$ASSETS/$target_id-$base"; fi ;;
+  esac
+  if [ -e "$dest" ]; then
+    if ! cmp -s "$f" "$dest"; then
+      echo "::error::展平产物时文件名冲突且内容不同: $rel -> $dest"
+      exit 1
+    fi
+    # 内容相同的重复附件（如各 target 的同一把 public-key.pem）只保留根目录一份
+    continue
+  fi
+  mv "$f" "$dest"
+# 只取 images/<board>/<subtarget>/<file> 与 packages/<board>/<subtarget>/<file>
+# 这两层目标目录顶层的文件；packages/<target>/packages/ 等原始包目录里的
+# Packages.manifest、索引等不是 Release 附件，不能一并展平。
+done < <(find "$ASSETS" -mindepth 4 -maxdepth 4 -type f \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' \
      -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \
-     -o -name 'public-key.pem' \) \
-  -exec mv -n {} "$ASSETS/" \;
+     -o -name 'public-key.pem' \) -print0)
+
+# 未拆目标目录的平铺输入（测试与旧调用）保持原样；只清理剩余子目录。
 find "$ASSETS" -mindepth 1 -type d -exec rm -rf {} + 2>/dev/null || true
 
 n=$(find "$ASSETS" -maxdepth 1 -type f ! -name README.md ! -name sha256sums.txt | wc -l)
@@ -52,11 +85,11 @@ if [ "$n" -eq 0 ]; then
 fi
 
 # 清单覆盖发布目录里除说明与清单自身以外的全部附件：固件、软件包、
-# apk 公钥以及 profiles/buildinfo 元数据。fwupdate 依赖签名后的
+# apk 公钥以及按目标的 profiles/buildinfo 元数据。fwupdate 依赖签名后的
 # profiles.json 选择与当前设备匹配的镜像，因此元数据也必须有哈希保护。
 ( cd "$ASSETS" && find . -maxdepth 1 -type f \
     \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' -o -name 'public-key.pem' \
-       -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \) -print0 \
+       -o -name 'profiles.json' -o -name 'profiles-*.json' -o -name '*.manifest' -o -name '*.buildinfo' \) -print0 \
     | sort -z | xargs -0 -r sha256sum > sha256sums.txt )
 cat "$ASSETS/sha256sums.txt"
 
@@ -77,8 +110,8 @@ KVER="${ZWRT_KVER:-unknown}"
   echo "| 内核版本 | \`${KVER}\` |"
   echo ""
   echo "* \`*-squashfs-sysupgrade.bin\` / \`*-initramfs.itb\` —— 固件镜像，每台设备一套"
-  echo "* \`zwrt-packages-*.tar.gz\` —— 全量 aarch64_cortex-a53 用户态软件包仓库"
-  echo "* \`zwrt-kmods-*.tar.gz\` —— 与本次内核编译匹配的全量内核模块仓库"
+  echo "* \`zwrt-packages-<目标ID>-*.tar.gz\` / \`zwrt-kmods-<目标ID>-*.tar.gz\` —— 每个 target 一套软件包与内核模块仓库"
+  echo "* \`profiles.json\`（主目标 zte/zx279133）/ \`profiles-<目标ID>.json\` —— 各目标已签名机型与镜像元数据"
   echo "* \`public-key.pem\` —— apk 软件包索引签名公钥；旧镜像需放入 \`/etc/apk/keys/\` 才能信任本仓库"
   echo "* \`sha256sums.txt\` / \`sha256sums.txt.sig\` —— 发布清单及其 Ed25519 分离式签名，覆盖以上全部附件与构建元数据"
   echo ""

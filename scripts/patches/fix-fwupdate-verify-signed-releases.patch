@@ -1,8 +1,8 @@
 diff --git a/package/utils/fwupdate/Makefile b/package/utils/fwupdate/Makefile
-index dde6359..9e827e9 100644
+index dde6359..7dd9e3f 100644
 --- a/package/utils/fwupdate/Makefile
 +++ b/package/utils/fwupdate/Makefile
-@@ -11,14 +11,14 @@ define Package/fwupdate
+@@ -11,14 +11,15 @@ define Package/fwupdate
    SECTION:=utils
    CATEGORY:=Utilities
    TITLE:=Firmware updates from GitHub releases
@@ -16,12 +16,13 @@ index dde6359..9e827e9 100644
 -  image with sysupgrade. A release is recognised by the revision at the end of
 -  its image name, for example sr1010-owrt-r38035-d301503f3e.bin.
 +  Checks the signed GitHub releases of the firmware once a day and installs a
-+  newer image with sysupgrade. Every release manifest, profiles.json and image
-+  is verified with the Ed25519 public key embedded in /etc/fwupdate.
++  newer image with sysupgrade. Every release manifest, the target-specific
++  profiles.json and the image are verified with the Ed25519 public key
++  embedded in /etc/fwupdate.
  endef
  
  define Package/fwupdate/conffiles
-@@ -29,10 +29,12 @@ define Build/Compile
+@@ -29,10 +30,12 @@ define Build/Compile
  endef
  
  define Package/fwupdate/install
@@ -64,10 +65,10 @@ index 80e6738..9d46e0d 100644
  	#option mirror ''
  	# HTTP proxy for curl, e.g. 'http://192.168.5.2:7890'
 diff --git a/package/utils/fwupdate/files/fwupdate.uc b/package/utils/fwupdate/files/fwupdate.uc
-index 87508a8..12ff5c1 100755
+index 87508a8..6d680a9 100644
 --- a/package/utils/fwupdate/files/fwupdate.uc
 +++ b/package/utils/fwupdate/files/fwupdate.uc
-@@ -4,10 +4,14 @@
+@@ -4,10 +4,15 @@
  // Look for a newer firmware among the GitHub releases of this build and
  // install it.
  //
@@ -81,12 +82,13 @@ index 87508a8..12ff5c1 100755
 +// 校验 profiles.json 与目标镜像。签名缺失、无效、设备不匹配或哈希不符
 +// 一律拒绝下载、安装，不回退到未签名更新。
 +//
-+// 固件版本来自 DISTRIB_RELEASE，格式为 Weekly YYYYMMDD <短哈希>；
-+// 发布版本取自已签名的 profiles.json。标签与 Release 标题只用于展示。
++// 固件版本来自 DISTRIB_RELEASE，v4.0 起格式为 v<版本> YYYYMMDD <短哈希>
++// （同时兼容旧固件的 Weekly YYYYMMDD <短哈希>）；发布版本取自已签名的
++// profiles.json。标签与 Release 标题只用于展示。
  //
  //   fwupdate status              what is known, as JSON
  //   fwupdate check               ask GitHub for the latest release
-@@ -28,7 +32,16 @@ const STATE_DIR = '/tmp/fwupdate';
+@@ -28,7 +33,17 @@ const STATE_DIR = '/tmp/fwupdate';
  const CHECK_FILE = STATE_DIR + '/check.json';
  const DOWNLOAD_FILE = STATE_DIR + '/download.json';
  const IMAGE = STATE_DIR + '/firmware.bin';
@@ -97,6 +99,7 @@ index 87508a8..12ff5c1 100755
 +const USIGN = '/usr/bin/usign';
 +const MANIFEST_ASSET = 'sha256sums.txt';
 +const SIGNATURE_ASSET = 'sha256sums.txt.sig';
++const PRIMARY_TARGET = 'zte/zx279133';
 +const PROFILES_ASSET = 'profiles.json';
 +const META_MANIFEST = STATE_DIR + '/release-sha256sums.txt';
 +const META_SIGNATURE = META_MANIFEST + '.sig';
@@ -104,7 +107,7 @@ index 87508a8..12ff5c1 100755
  const CHECK_INTERVAL = 86400;
  const RETRY_INTERVAL = 3600;
  
-@@ -38,7 +51,8 @@ function config() {
+@@ -38,7 +53,8 @@ function config() {
  
  	return {
  		auto_check: s.auto_check != '0',
@@ -114,17 +117,24 @@ index 87508a8..12ff5c1 100755
  		api_url: s.api_url,
  		mirror: s.mirror,
  		proxy: s.proxy,
-@@ -46,13 +60,19 @@ function config() {
+@@ -46,13 +62,26 @@ function config() {
  	};
  }
  
 +// 把固件或发布版本串解析成可比较的构建号（日期）与提交短哈希。
++// ZWRT v4.0 起版本形如 "v4.0 20261221 44bd614"；旧固件为 "Weekly ..."，
++// 保留解析能力，便于设备从 Weekly 基线读取遗留状态。
  function parse_revision(rev) {
 -	let m = match(rev, /^r([0-9]+)(\+([0-9]+))?-([0-9a-f]+)$/);
-+	let m = match(rev || '', /^Weekly ([0-9]{8}) ([0-9a-f]{7,40})$/);
++	let m = match(rev || '', /^(v[0-9]+\.[0-9]+) ([0-9]{8}) ([0-9a-f]{7,40})$/);
  
 -	if (!m)
 -		return null;
++	if (m)
++		return { revision: sprintf('%s %s %s', m[1], m[2], m[3]), count: +m[2], hash: m[3] };
++
++	m = match(rev || '', /^Weekly ([0-9]{8}) ([0-9a-f]{7,40})$/);
++
 +	if (m)
 +		return { revision: sprintf('Weekly %s %s', m[1], m[2]), count: +m[1], hash: m[2] };
  
@@ -138,7 +148,7 @@ index 87508a8..12ff5c1 100755
  }
  
  function read_json(path) {
-@@ -84,7 +104,7 @@ function running_firmware() {
+@@ -84,7 +113,7 @@ function running_firmware() {
  	let fw = {};
  
  	for (let line in split(fs.readfile('/etc/openwrt_release') || '', '\n')) {
@@ -147,7 +157,7 @@ index 87508a8..12ff5c1 100755
  
  		if (m)
  			fw[m[1]] = m[2];
-@@ -92,11 +112,17 @@ function running_firmware() {
+@@ -92,11 +121,17 @@ function running_firmware() {
  
  	return {
  		description: fw.DISTRIB_DESCRIPTION,
@@ -166,7 +176,7 @@ index 87508a8..12ff5c1 100755
  // curl with the configured proxy; the last line it complains with is the error.
  function curl(cfg, args) {
  	let errfile = STATE_DIR + '/curl.err';
-@@ -122,27 +148,249 @@ function curl(cfg, args) {
+@@ -122,27 +157,265 @@ function curl(cfg, args) {
  	return err;
  }
  
@@ -179,6 +189,15 @@ index 87508a8..12ff5c1 100755
 +			return asset;
 +
 +	return null;
++}
++
++// 发布附件中的 profiles.json 按目标区分：主目标沿用上游文件名，其余目标为
++// profiles-<board>-<subtarget>.json（由本仓库 compose-release.sh 生成）。
++function profiles_asset(target) {
++	if (!target || target == PRIMARY_TARGET)
++		return PROFILES_ASSET;
++
++	return sprintf('profiles-%s.json', replace(target, '/', '-'));
 +}
 +
 +// 从已签名的 sha256sums.txt 中取指定文件名的 SHA-256，同名冲突视为无效。
@@ -227,7 +246,7 @@ index 87508a8..12ff5c1 100755
  	return null;
  }
  
-+// 只从已签名 profiles.json 选择适用于本机且能在线写入的 squashfs sysupgrade 镜像。
++// 只从本机目标对应的已签名 profiles.json 选择能在线写入的 squashfs sysupgrade 镜像。
 +function select_signed_image(profiles, target, board) {
 +	let found = null;
 +	let slug = null;
@@ -275,15 +294,20 @@ index 87508a8..12ff5c1 100755
 +		return { error: '签名 profiles.json 中的镜像大小或哈希无效' };
 +
 +	let parsed = parse_revision(profiles.version_number || '');
-+	let m = match(image.name, /^zwrt-weekly-([0-9]{8})-([0-9a-f]{7,40})-/);
++	let m = match(image.name, /^zwrt-(v[0-9]+\.[0-9]+)-([0-9]{8})-([0-9a-f]{7,40})-/);
++	let legacy = m ? null : match(image.name, /^zwrt-weekly-([0-9]{8})-([0-9a-f]{7,40})-/);
 +
 +	if (!parsed && m)
-+		parsed = { revision: sprintf('Weekly %s %s', m[1], m[2]), count: +m[1], hash: m[2] };
++		parsed = { revision: sprintf('%s %s %s', m[1], m[2], m[3]), count: +m[2], hash: m[3] };
++	else if (!parsed && legacy)
++		parsed = { revision: sprintf('Weekly %s %s', legacy[1], legacy[2]), count: +legacy[1], hash: legacy[2] };
 +
 +	if (!parsed)
 +		return { error: '无法从已签名发布确定固件版本，拒绝更新' };
 +
-+	if (m && (parsed.count != +m[1] || parsed.hash != m[2]))
++	if (m && (parsed.count != +m[2] || parsed.hash != m[3] || parsed.revision.split(' ')[0] != m[1]))
++		return { error: '签名 profiles.json 的版本号与镜像文件名不一致' };
++	if (legacy && (parsed.revision.split(' ')[0] != 'Weekly' || parsed.count != +legacy[1] || parsed.hash != legacy[2]))
 +		return { error: '签名 profiles.json 的版本号与镜像文件名不一致' };
 +
 +	return {
@@ -332,6 +356,8 @@ index 87508a8..12ff5c1 100755
 +}
 +
 +function prepare_release(cfg, rel) {
++	let fw = running_firmware();
++	let profilesAsset = profiles_asset(fw.target);
 +	let tmpManifest = META_MANIFEST + '.part';
 +	let tmpSignature = META_SIGNATURE + '.part';
 +	let tmpProfiles = META_PROFILES + '.part';
@@ -353,19 +379,18 @@ index 87508a8..12ff5c1 100755
 +	if (err)
 +		return fail_release(temps, err);
 +
-+	let profilesSha = manifest_hash(fs.readfile(tmpManifest), PROFILES_ASSET);
++	let profilesSha = manifest_hash(fs.readfile(tmpManifest), profilesAsset);
 +	if (!profilesSha)
-+		return fail_release(temps, '已签名清单缺少 profiles.json 的 SHA-256');
++		return fail_release(temps, sprintf('已签名清单缺少 %s 的 SHA-256', profilesAsset));
 +
-+	err = fetch_release_asset(cfg, rel, PROFILES_ASSET, tmpProfiles, '30');
++	err = fetch_release_asset(cfg, rel, profilesAsset, tmpProfiles, '30');
 +	if (err)
 +		return fail_release(temps, err);
 +
 +	if (sha256(tmpProfiles) != profilesSha)
-+		return fail_release(temps, 'profiles.json 的 SHA-256 与已签名清单不一致');
++		return fail_release(temps, sprintf('%s 的 SHA-256 与已签名清单不一致', profilesAsset));
 +
 +	let profiles = read_json(tmpProfiles);
-+	let fw = running_firmware();
 +	let chosen = select_signed_image(profiles, fw.target, current_board());
 +	if (chosen.error)
 +		return fail_release(temps, chosen.error);
@@ -407,12 +432,13 @@ index 87508a8..12ff5c1 100755
 +	if (err)
 +		return { error: err };
 +
-+	let profilesSha = manifest_hash(fs.readfile(META_MANIFEST), PROFILES_ASSET);
++	let fw = running_firmware();
++	let profilesAsset = profiles_asset(fw.target);
++	let profilesSha = manifest_hash(fs.readfile(META_MANIFEST), profilesAsset);
 +	if (!profilesSha || sha256(META_PROFILES) != profilesSha)
-+		return { error: '本地 profiles.json 与已签名清单不一致' };
++		return { error: sprintf('本地 %s 与已签名清单不一致', profilesAsset) };
 +
 +	let profiles = read_json(META_PROFILES);
-+	let fw = running_firmware();
 +	let chosen = select_signed_image(profiles, fw.target, current_board());
 +	if (chosen.error)
 +		return chosen;
@@ -427,19 +453,19 @@ index 87508a8..12ff5c1 100755
  function check() {
  	let cfg = config();
  	let prev = read_json(CHECK_FILE) || {};
-@@ -158,16 +406,32 @@ function check() {
+@@ -158,16 +431,32 @@ function check() {
  		err = 'GitHub sent something that is not a release';
  
  	let result = { time: time(), error: err, release: prev.release };
 +	let meta = null;
-+
+ 
+-	if (!err)
 +	if (!err) {
 +		meta = prepare_release(cfg, rel);
 +		if (meta.error)
 +			err = meta.error;
 +	}
- 
--	if (!err)
++
 +	if (!err) {
 +		result.error = null;
  		result.release = {
@@ -462,7 +488,7 @@ index 87508a8..12ff5c1 100755
  
  	write_json(CHECK_FILE, result);
  
-@@ -239,27 +503,26 @@ function free_tmp_bytes() {
+@@ -239,27 +528,26 @@ function free_tmp_bytes() {
  	return m ? +m[1] * 1024 : null;
  }
  
@@ -502,7 +528,7 @@ index 87508a8..12ff5c1 100755
  		return null;
  
  	fs.unlink(IMAGE);
-@@ -292,14 +555,15 @@ function download() {
+@@ -292,14 +580,15 @@ function download() {
  
  	let err = curl(cfg, [ '--connect-timeout', '15', '--retry', '2',
  		'--speed-limit', '1024', '--speed-time', '60',
@@ -520,7 +546,7 @@ index 87508a8..12ff5c1 100755
  	}
  
  	if (err) {
-@@ -332,14 +596,27 @@ function cancel() {
+@@ -332,14 +621,27 @@ function cancel() {
  }
  
  // The image must still be the one the release names, and sysupgrade must accept it.
@@ -551,7 +577,7 @@ index 87508a8..12ff5c1 100755
  	if (system([ '/sbin/sysupgrade', '--test', IMAGE ]) != 0)
  		return 'sysupgrade does not accept the image';
 diff --git a/package/utils/luci-app-fwupdate/htdocs/luci-static/resources/view/system/fwupdate.js b/package/utils/luci-app-fwupdate/htdocs/luci-static/resources/view/system/fwupdate.js
-index eb5751b..3ef431d 100644
+index 2f73bfb..fd7ab82 100644
 --- a/package/utils/luci-app-fwupdate/htdocs/luci-static/resources/view/system/fwupdate.js
 +++ b/package/utils/luci-app-fwupdate/htdocs/luci-static/resources/view/system/fwupdate.js
 @@ -109,7 +109,7 @@ return view.extend({
@@ -561,9 +587,9 @@ index eb5751b..3ef431d 100644
 -			E('p', _('The router downloads %s (%1024.2mB) from GitHub, checks its SHA-256 against the release and installs it into the other firmware slot. It then restarts into the new firmware. Do not switch the router off while it does this.').format(img.name, img.size)),
 +			E('p', _('The router downloads %s (%1024.2mB) from GitHub, verifies the Ed25519 signature and SHA-256 of the signed release manifest, and installs it into the other firmware slot. It then restarts into the new firmware. Do not switch the router off while it does this.').format(img.name, img.size)),
  			E('p', E('label', {}, [ keep, ' ', _('Keep settings and retain the current configuration') ])),
- 			E('div', { 'class': 'right' }, [
- 				E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel')),
-@@ -155,7 +155,7 @@ return view.extend({
+ 			E('div', { 'class': 'button-row' }, [
+ 				E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel')),
+@@ -156,7 +156,7 @@ return view.extend({
  			}
  
  			dom.content(progress, (dl.state == 'verifying')
@@ -572,7 +598,7 @@ index eb5751b..3ef431d 100644
  				: _('Downloaded %1024.2mB of %1024.2mB').format(dl.received || 0, dl.size || 0));
  
  			return new Promise(function(resolve) { window.setTimeout(resolve, 2000); })
-@@ -269,10 +269,10 @@ return view.extend({
+@@ -274,10 +274,10 @@ return view.extend({
  		o.rmempty = false;
  
  		o = s.option(form.Value, 'repo', _('GitHub repository'));

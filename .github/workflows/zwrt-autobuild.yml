@@ -1,38 +1,39 @@
 name: ZWRT 自动构建
 
 # ---------------------------------------------------------------------------
-# 构建 https://github.com/fxfall/ZWRT.git
-#   * ZTE zx279133 / zx279132（Cortex-A53）家族的全部机型固件镜像
+# 构建 https://github.com/fxfall/ZWRT.git 的 next 主线（ZWRT v4.0）
+#   * zte/zx279133  target：ZX279133 / ZX279132（Cortex-A53）全部机型固件镜像
+#   * zx279131/generic target：ZX279131 系机型固件镜像
 #   * aarch64_cortex-a53 架构的全量用户态软件包仓库
 #   * 与本次内核编译匹配的全量内核模块（kmod）仓库
-# 并把镜像与两个软件包压缩包一起发布到 GitHub Release。
+# 两个 target 的 .config 不能合并（OpenWrt 的 TARGET 是 Kconfig 单选），
+# 因此由 prepare job 的矩阵为每个 target 分别跑 build-sdk / build。
 #
 # 镜像与软件包在同一次编译中产出，这是必须的：kmod 包把
 #   kernel (=<内核版本>~<vermagic>-r<发布号>)
 # 写进了硬依赖，而 vermagic 是内核 .config 的 md5（见 include/kernel-defaults.mk）。
 # 若拆成两次构建且一边开了 CONFIG_ALL_KMODS、另一边没开，两者 vermagic 不同，
-# 软件包会被 opkg/apk 直接拒装。因此这里只跑一次 make world，同时产出全部产物。
+# 软件包会被 opkg/apk 直接拒装。因此每个 target 只跑一次 make world，同时产出
+# 该 target 的全部产物（各 target 的 kmod/vermagic 不同，分开存放）。
 #
 # 内核模块默认只编固件实际需要的（由 DEVICE_PACKAGES 及依赖决定）。
-# 全量编 CONFIG_ALL_KMODS 会逐个撞上内核 7.3 与 ZWRT 上游的 FILES/DEPENDS
-# 声明不一致，已发现 dma-buf、libie、libeth、sound-core、iio-bme680、
-# phy-airoha-en8811h、ixgbe 等 7 处。这些缺陷不影响固件本身，只阻断构建，
-# 所以默认关闭；确需完整 kmod 仓库时用 build_all_kmods 开启。
+# 上游 next 已修复 master 时代内核 7.3 的 FILES/DEPENDS 缺陷；全量编仍会拉入
+# 大量无关模块，所以默认关闭，确需完整 kmod 仓库时用 build_all_kmods 开启。
 #
 # 每台设备的镜像会在其自身 DEVICE_PACKAGES 之上追加以下软件包：
 #   luci-app-zte-iptv、luci-app-prism、luci-app-fwupdate、
 #   luci-theme-aurora（并设为默认 LuCI 主题）、luci-app-aurora-config
-# luci-theme-bootstrap 与 luci-theme-design 保持安装可切换。
+# luci-theme-bootstrap 保持安装可切换；luci-theme-design 已由补丁移除。
 #
 # 另外由 scripts/gen-config.py 固定追加两组 LuCI 包：
 #   * 全机型：luci-app-{diskman,ramfree,upnp} 及各自 zh-cn 语言包，
 #     外加 miniupnpd-nftables（与 firewall4 的 nftables 体系一致）
-#   * 仅带 USB 接口的 12 台机型：luci-app-{cifs-mount,samba4} 及语言包。
+#   * 仅带 USB 接口的 27 台 zte 机型：luci-app-{cifs-mount,samba4} 及语言包。
 #     这些包用 CONFIG_PACKAGE_*=m 只编译不进全局 rootfs，再通过
 #     CONFIG_TARGET_DEVICE_PACKAGES_* 按机型 apk add，避免污染无 USB 机型。
 #
 # 较长的构建逻辑都放在项目根目录 scripts/ 下的独立脚本中，本文件只负责编排。
-# 发布标签与名称均使用北京时间：CI_<YYYMMDD_HHmmss> / CI <YYYMMDD_HHmmss>。
+# 发布标签与名称均使用北京时间：CI_<YYYMMDD_HHmmss> / CI <YYYYMMDD_HHmmss>。
 # ---------------------------------------------------------------------------
 
 on:
@@ -46,7 +47,7 @@ on:
       ref:
         description: '要构建的 ZWRT 引用（分支 / 标签 / 提交）'
         required: false
-        default: 'master'
+        default: 'next'
       devices:
         description: '指定机型 slug（空格分隔，留空表示构建全部机型）'
         required: false
@@ -56,7 +57,7 @@ on:
         type: boolean
         default: false
       build_all_kmods:
-        description: '是否全量编出内核模块（默认只编固件需要的；全量会撞上内核 7.3 的上游缺陷）'
+        description: '是否额外全量编出内核模块（默认只编固件需要的）'
         type: boolean
         default: false
       release_tag:
@@ -73,7 +74,7 @@ concurrency:
 
 env:
   ZWRT_REPOSITORY: fxfall/ZWRT
-  ZWRT_REF: ${{ github.event.inputs.ref || 'master' }}
+  ZWRT_REF: ${{ github.event.inputs.ref || 'next' }}
   DEVICES_INPUT: ${{ github.event.inputs.devices }}
   EXTRA_PACKAGES: luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky
   AURORA_THEME_REPO: https://github.com/eamonxg/luci-theme-aurora.git
@@ -87,17 +88,18 @@ env:
 
 jobs:
   # -------------------------------------------------------------------------
-  # 先构建 SDK 的工具链与宿主机工具，把 staging_dir 缓存起来。
-  # 镜像构建 job 会解压这份缓存并注入工具链 stamp，跳过工具链重编。
-  # 缓存键只取工具链/宿主工具/目标与补丁的哈希，不随每次 ZWRT 提交失效。
+  # 先解析 ZWRT 提交（全流程只用同一个 sha），并确定本次需要构建的 target 矩阵。
+  # 上游 next/v4.0 的 zte/zx279133 与 zx279131/generic 是两个独立 target：
+  # OpenWrt 的 TARGET 在 Kconfig 里是单选，不能放进同一份 .config，必须各跑一遍。
   # -------------------------------------------------------------------------
-  build-sdk:
-    name: 构建 SDK 工具链
+  prepare:
+    name: 解析提交与构建目标
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
-      sdk-key: ${{ steps.sdk-key.outputs.key }}
+      short: ${{ steps.resolve.outputs.short }}
+      date: ${{ steps.date.outputs.date }}
+      matrix: ${{ steps.targets.outputs.matrix }}
     steps:
       - name: 检出本仓库
         uses: actions/checkout@v7
@@ -109,6 +111,50 @@ jobs:
       - name: 解析 ZWRT 提交
         id: resolve
         run: bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "${ZWRT_REF}"
+
+      - name: 计算构建日期
+        id: date
+        run: echo "date=$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: 检出 ZWRT 源码（扫描机型定义）
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.ZWRT_REPOSITORY }}
+          ref: ${{ steps.resolve.outputs.sha }}
+          path: zwrt-scan
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 生成构建目标矩阵
+        id: targets
+        run: python3 repo/scripts/gen-config.py --matrix zwrt-scan
+
+  # -------------------------------------------------------------------------
+  # 先构建 SDK 的工具链与宿主机工具，把 staging_dir 缓存起来。
+  # 镜像构建 job 会解压这份缓存并注入工具链 stamp，跳过工具链重编。
+  # 缓存键只取工具链/宿主工具/目标与补丁的哈希，不随每次 ZWRT 提交失效。
+  # -------------------------------------------------------------------------
+  build-sdk:
+    name: 构建 SDK 工具链 (${{ matrix.target }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ZWRT_TARGET: ${{ matrix.target }}
+    steps:
+      - name: 检出本仓库
+        uses: actions/checkout@v7
+        with:
+          path: repo
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 解析 ZWRT 提交
+        id: resolve
+        run: bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "${{ needs.prepare.outputs.sha }}"
 
       # 固件版本里的构建日期。用北京时间，与发布标签、ci-artifact 分支名
       # 保持同一时区，避免跨日时版本日期与标签日期对不上。
@@ -138,12 +184,12 @@ jobs:
           tool_hash=$(find zwrt/toolchain zwrt/tools zwrt/include -type f -print0 \
             | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
           target_hash=$( { \
-              find zwrt/target/linux/zte -type f -print0; \
+              find "zwrt/target/linux/${{ matrix.board }}" -type f -print0; \
               find zwrt/target/linux/generic -maxdepth 1 -type f -name 'kernel-*' -print0; \
               find zwrt/target/linux/generic -type f -path '*/patches-*/*' -print0; \
               find repo/scripts/patches -type f -print0; \
             } 2>/dev/null | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)
-          key="sdk-zwrt-v2-${RUNNER_OS}-${RUNNER_ARCH}-aarch64_cortex-a53-${tool_hash:0:24}-${target_hash:0:12}"
+          key="sdk-zwrt-v3-${{ matrix.id }}-${RUNNER_OS}-${RUNNER_ARCH}-aarch64_cortex-a53-${tool_hash:0:24}-${target_hash:0:12}"
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "SDK 缓存键：$key"
 
@@ -220,7 +266,7 @@ jobs:
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: sdk
+          name: sdk-${{ matrix.id }}
           path: sdk-cache
           if-no-files-found: error
           compression-level: 0
@@ -251,10 +297,15 @@ jobs:
   # SDK job 已缓存工具链；这里解压后只编目标包、内核与镜像。
   # -------------------------------------------------------------------------
   build:
-    name: 构建镜像与软件包
-    needs: build-sdk
+    name: 构建镜像与软件包 (${{ matrix.target }})
+    needs: [prepare, build-sdk]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    env:
+      ZWRT_TARGET: ${{ matrix.target }}
     steps:
       # 先检出本仓库，scripts/ 下的构建脚本都在这里；
       # 工作流默认不会自动检出触发它的仓库，缺了这一步所有脚本调用都会失败。
@@ -270,9 +321,8 @@ jobs:
       - name: 解析 ZWRT 提交哈希
         id: resolve
         run: |
-          # 沿用 SDK job 解析出的提交，保证 SDK 缓存与镜像构建使用同一份源码。
-          REF="${{ needs.build-sdk.outputs.sha }}"
-          [ -n "$REF" ] || REF="${ZWRT_REF}"
+          # 沿用 prepare job 解析出的提交，保证所有 job 与缓存使用同一份源码。
+          REF="${{ needs.prepare.outputs.sha }}"
           bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "$REF"
 
       # 固件版本里的构建日期，与 build-sdk job 同样按北京时间取。
@@ -292,18 +342,34 @@ jobs:
 
       # SDK job 已把工具链与宿主机工具打包进 sdk-cache/sdk-staging.tar.gz。
       # 优先复用 Actions 缓存；同一次运行里缓存还没落盘时，用 artifact 兜底。
+      # 缓存键必须和 build-sdk matrix job 的完全一致（含目标 ID）。
+      - name: 计算 SDK 缓存键
+        id: sdk-key
+        run: |
+          tool_hash=$(find zwrt/toolchain zwrt/tools zwrt/include -type f -print0 \
+            | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          target_hash=$( { \
+              find "zwrt/target/linux/${{ matrix.board }}" -type f -print0; \
+              find zwrt/target/linux/generic -maxdepth 1 -type f -name 'kernel-*' -print0; \
+              find zwrt/target/linux/generic -type f -path '*/patches-*/*' -print0; \
+              find repo/scripts/patches -type f -print0; \
+            } 2>/dev/null | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)
+          key="sdk-zwrt-v3-${{ matrix.id }}-${RUNNER_OS}-${RUNNER_ARCH}-aarch64_cortex-a53-${tool_hash:0:24}-${target_hash:0:12}"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "SDK 缓存键：$key"
+
       - name: 恢复 SDK 工具链缓存
         id: sdk-cache
         uses: actions/cache@v6
         with:
           path: sdk-cache
-          key: ${{ needs.build-sdk.outputs.sdk-key }}
+          key: ${{ steps.sdk-key.outputs.key }}
 
       - name: 下载 SDK 缓存产物
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v8
         with:
-          name: sdk
+          name: sdk-${{ matrix.id }}
           path: sdk-artifact
 
       # 用固定密钥签名 apk 软件包索引。private-key.pem 写入构建树根目录后，
@@ -357,10 +423,9 @@ jobs:
       - name: 设置 Aurora 为默认 LuCI 主题
         run: bash repo/scripts/aurora-default-theme.sh zwrt
 
-      # 内核 7.3 把 lib/ 下的通用代码移进了子目录，ZWRT 上游的 kmod 定义
-      # 有 4 处仍指向旧路径。不修就会在打包阶段报「module ... is missing」，
-      # 让整个 package/kernel/linux 失败，所有机型镜像都产不出来。
-      # 补丁脚本幂等：已应用则跳过，上游改动导致冲突则明确报错。
+      # 上游 next 源码树仍有若干 luci 包缺 BuildPackage 调用、DEVICE_PACKAGES
+      # 仍写死 design 主题（见 scripts/patches/）；fwupdate 的签名验签是本仓库
+      # 的定制补丁。补丁脚本幂等：已应用则跳过，上游改动导致冲突则明确报错。
       - name: 应用上游修正补丁
         run: bash repo/scripts/apply-patches.sh zwrt
 
@@ -372,9 +437,7 @@ jobs:
         env:
           # 手动触发时取输入值；定时触发没有输入，按默认关闭全量用户态包。
           BUILD_ALL_PACKAGES: ${{ github.event.inputs.build_packages == 'true' && '1' || '0' }}
-          # 内核模块默认只编固件需要的。全量编会撞上内核 7.3 与 ZWRT 上游
-          # 的 FILES/DEPENDS 声明不一致（dma-buf、libie、libeth、sound-core 等），
-          # 这些缺陷不影响固件，只阻断构建。
+          # 内核模块默认只编固件需要的；全量编会拉入大量无关 kmod，拖长构建。
           BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
           # 固件版本里的日期，与发布标签同用北京时间
           BUILD_DATE: ${{ steps.builddate.outputs.date }}
@@ -460,18 +523,18 @@ jobs:
         run: bash repo/scripts/diagnose-kernel.sh zwrt build.log
 
       - name: 收集固件镜像
-        run: bash repo/scripts/collect-images.sh zwrt out/images
+        run: bash repo/scripts/collect-images.sh zwrt out/images/${{ matrix.target }}
 
       - name: 打包软件包与内核模块仓库
         env:
           # 与固件版本、发布标签同用构建 job 的北京时间日期
           BUILD_DATE: ${{ steps.builddate.outputs.date }}
-        run: bash repo/scripts/pack-packages.sh zwrt dist
+        run: bash repo/scripts/pack-packages.sh zwrt dist/${{ matrix.target }}
 
       - name: 上传镜像产物
         uses: actions/upload-artifact@v7
         with:
-          name: images
+          name: images-${{ matrix.id }}
           path: out/images
           if-no-files-found: error
           compression-level: 0
@@ -481,8 +544,8 @@ jobs:
         uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
-          name: packages
-          # dist/ 下既有 tar.gz，也有 kmods/ 与 target/ 两个原始包目录，需整目录上传
+          name: packages-${{ matrix.id }}
+          # dist/<target>/ 下既有 tar.gz，也有 packages/ 与 kmods/<...>/ 原始包目录，需整目录上传
           path: dist/
           if-no-files-found: warn
           compression-level: 0
@@ -493,7 +556,7 @@ jobs:
         uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
-          name: log-build
+          name: log-build-${{ matrix.id }}
           path: build.log
           if-no-files-found: ignore
           retention-days: 7
@@ -502,31 +565,32 @@ jobs:
         if: always()
         run: |
           {
-            echo "### ZWRT 构建结果"
+            echo "### ZWRT 构建结果（${{ matrix.target }}）"
             echo ""
             echo "| 项目 | 值 |"
             echo "| :--- | :--- |"
+            echo "| 构建目标 | \`${{ matrix.target }}\` |"
             echo "| ZWRT 引用 | \`${ZWRT_REF}\` |"
             echo "| ZWRT 提交 | \`${ZWRT_SHA:-unknown}\` |"
             echo "| 机型数 | \`$(wc -w <<< "${ZWRT_DEVICES:-}")\` |"
             echo "| 内核版本 | \`${ZWRT_KVER:-?}\` |"
             echo "| vermagic | \`${ZWRT_VERMAGIC:-?}\` |"
             echo "| make world 退出码 | \`${{ steps.build.outputs.rc }}\` |"
-            echo "| SDK 缓存 | \`${{ needs.build-sdk.outputs.sdk-key }}\` |"
+            echo "| SDK 缓存 | \`${{ steps.sdk-key.outputs.key }}\` |"
             echo ""
-            echo "**固件镜像**（$(find out/images -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) 2>/dev/null | wc -l) 个）"
-            echo ""
-            echo '```'
-            find out/images -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | sort || echo "无产物"
-            echo '```'
-            echo "**软件包**（target $(find dist/target -maxdepth 1 -name '*.apk' 2>/dev/null | wc -l) 个，"
-            echo "kmod $(find dist/kmods -name '*.apk' 2>/dev/null | wc -l) 个）"
+            echo "**固件镜像**（$(find out/images -type f \( -name '*.bin' -o -name '*.itb' \) 2>/dev/null | wc -l) 个）"
             echo ""
             echo '```'
-            ls -lh dist/*.tar.gz 2>/dev/null | awk '{print $9, $5}' || echo "无产物"
+            find out/images -type f -printf '%P\n' 2>/dev/null | sort || echo "无产物"
             echo '```'
-            if [ -f dist/public-key.pem ]; then
-              echo "apk 签名公钥：\`$(openssl pkey -pubin -in dist/public-key.pem -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)\`"
+            echo "**软件包**（$(find dist -type f -name '*.apk' 2>/dev/null | wc -l) 个）"
+            echo ""
+            echo '```'
+            find dist -name '*.tar.gz' -type f -printf '%P %k KB\n' 2>/dev/null || echo "无产物"
+            echo '```'
+            pk=$(find dist -name public-key.pem -type f -print -quit 2>/dev/null || true)
+            if [ -n "$pk" ]; then
+              echo "apk 签名公钥：\`$(openssl pkey -pubin -in $pk -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)\`"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -543,7 +607,7 @@ jobs:
   # -------------------------------------------------------------------------
   publish:
     name: 发布 Release 与产物分支
-    needs: [build]
+    needs: [prepare, build]
     if: >-
       always() &&
       needs.build.result == 'success' &&
@@ -552,6 +616,9 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+    env:
+      ZWRT_SHA: ${{ needs.prepare.outputs.sha }}
+      ZWRT_SHA_SHORT: ${{ needs.prepare.outputs.short }}
     steps:
       - name: 检出本仓库
         uses: actions/checkout@v7
@@ -568,25 +635,27 @@ jobs:
       - name: 下载镜像产物
         uses: actions/download-artifact@v8
         with:
-          name: images
+          pattern: images-*
           path: assets/images
+          merge-multiple: true
 
       - name: 下载软件包产物
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
-          name: packages
+          pattern: packages-*
           path: assets/packages
+          merge-multiple: true
 
       # 内核版本、vermagic 与 ZWRT 提交由 build job 写在 build-meta.env 里，
       # 环境变量不跨 job 共享，需从这里读回供发布说明与分支目录使用。
       - name: 读取构建元数据
         run: |
-          if [ -f assets/packages/build-meta.env ]; then
-            cat assets/packages/build-meta.env >> "$GITHUB_ENV"
-            cat assets/packages/build-meta.env
-          else
+          mapfile -t metas < <(find assets/packages -type f -name build-meta.env | sort)
+          if [ "${#metas[@]}" -eq 0 ]; then
             echo "::warning::缺少 build-meta.env，发布说明与分支目录名将显示为 unknown"
+          else
+            for f in "${metas[@]}"; do cat "$f" >> "$GITHUB_ENV"; cat "$f"; done
           fi
 
       # 标签与名称都按北京时间生成。手动指定 release_tag 时沿用该标签，
@@ -650,34 +719,19 @@ jobs:
             "${{ steps.stamp.outputs.name }}" \
             "${GITHUB_REPOSITORY}"
 
-      # 把产物整理成 publish-branch.sh 期望的布局：images/ kmods/ target/
+      # 把产物整理成 publish-branch.sh 期望的布局：
+      # staging/images/<board>/<subtarget>/ 与 staging/packages/<board>/<subtarget>/。
       # Release 用的是 release-assets 副本，这里动的是 assets 原件，
       # 所以即使 Release 创建失败，产物分支仍然可以正常发布。
       - name: 整理产物目录
         if: always()
         run: |
-          if [ -z "${ZWRT_KVER:-}" ] || [ -z "${ZWRT_KREL:-}" ] || [ -z "${ZWRT_VERMAGIC:-}" ]; then
-            echo "::error::缺少内核版本、发布号或 vermagic，无法确定 kmods 目录名"
-            exit 1
-          fi
-          mkdir -p staging
-          mv assets/images staging/images
-          if [ -f assets/packages/public-key.pem ]; then
-            cp assets/packages/public-key.pem staging/
-          else
-            echo "::warning::产物中缺少 public-key.pem，分支将不包含 apk 公钥"
-          fi
-          for d in kmods target; do
-            if [ -d "assets/packages/$d" ]; then
-              mv "assets/packages/$d" "staging/$d"
-            else
-              echo "::error::产物中缺少 $d 目录"
-              exit 1
-            fi
-          done
+          rm -rf staging
+          cp -al assets staging
           echo "镜像 $(find staging/images -type f | wc -l) 个"
-          echo "kmod $(find staging/kmods -type f | wc -l) 个"
-          echo "target $(find staging/target -type f | wc -l) 个"
+          echo "Target 包 $(find staging/packages -type f -name '*.apk' ! -path '*/kmods/*' | wc -l) 个"
+          echo "kmod $(find staging/packages -type f -name '*.apk' -path '*/kmods/*' | wc -l) 个"
+          find staging/packages -type f -name build-meta.env | sort
 
       - name: 推送到 ci-artifact 分支
         if: always()
@@ -708,7 +762,7 @@ jobs:
             echo "| Release 标签 | \`${{ steps.stamp.outputs.tag }}\` |"
             echo "| 产物分支 | \`${{ steps.stamp.outputs.branch }}\` |"
             echo "| ZWRT 提交 | \`${ZWRT_SHA:-unknown}\` |"
-            echo "| kmods 目录 | \`${ZWRT_KVER:-unknown}-${ZWRT_KREL:-unknown}-${ZWRT_VERMAGIC:-unknown}\` |"
+            echo "| 构建目标 | \`$(find staging/packages -type f -name build-meta.env -printf '%h\n' 2>/dev/null | sed 's#staging/packages/##' | sort | tr '\n' ' ')\\` |"
             echo ""
             echo "**Release 附件**（$(find release-assets -maxdepth 1 -type f ! -name README.md 2>/dev/null | wc -l) 个）"
             echo ""
@@ -718,7 +772,7 @@ jobs:
             echo "**分支内容**"
             echo ""
             echo '```'
-            for d in images kmods target; do
+            for d in images packages; do
               [ -d "staging/$d" ] && printf '%-8s %s 个文件\n' "$d" "$(find "staging/$d" -type f | wc -l)"
             done
             echo '```'

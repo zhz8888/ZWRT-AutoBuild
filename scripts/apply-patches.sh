@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# 修正 ZWRT 上游未跟进内核 7.3 目录调整导致的 kmod 打包失败。
+# 应用 ZWRT next（v4.0）源码树所需的本地修正补丁。
 #
 # 用法: apply-patches.sh <ZWRT 源码目录>
 #
-# 背景：内核 7.3 把 lib/ 下的通用代码移进了子目录（见上游 lib/Makefile
-# 的 `obj-y += math/ crc/ crypto/ tests/ vdso/ raid/`）。ZWRT 的 kmod 定义
-# 已用 $(if $(K618),crc/) 处理了 crc-ccitt 与 crc16，但漏掉了 crc-itu-t、
-# crc7、crc8 与 polynomial，FILES 仍指向旧路径。
+# 上游 next 已修复 master 时代的内核 7.3 kmod FILES/DEPENDS 缺陷和
+# distfeeds target 源问题，对应补丁已删除。当前保留三类：
+#   * fix-luci-missing-buildpackage.patch  13 个 luci 包缺 BuildPackage 调用
+#   * remove-luci-theme-design.patch       三处 DEVICE_PACKAGES 移除 design 主题
+#   * fix-fwupdate-verify-signed-releases.patch  fwupdate 签名验签（本仓库功能）
 #
-# 后果：内核不产出这些 .ko，打包时 modules/lib.mk 报
-# 「module ... is missing」，整个 package/kernel/linux 失败，
-# 进而导致所有机型镜像都产不出来——一个 kmod 拖垮整次构建。
-#
-# 这里不改上游源码，只按顺序应用 scripts/patches/ 下的补丁。
+# 这里不改上游源码，只按顺序应用 scripts/patches/ 下的补丁；已应用则跳过，
+# 上游改动导致冲突则明确报错而非静默跳过。
 set -euo pipefail
 
 ROOT="$(cd "${1:?用法: apply-patches.sh <ZWRT 源码目录>}" && pwd)"

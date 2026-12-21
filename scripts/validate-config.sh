@@ -3,6 +3,7 @@
 # 防火墙只有 nftables 版本、且至少选中了一个机型。
 #
 # 用法: validate-config.sh <ZWRT 源码目录>
+# 环境变量 ZWRT_TARGET 指定当前校验的 target（默认 zte/zx279133）。
 set -euo pipefail
 
 # 必须在 cd 之前解析脚本所在目录：BASH_SOURCE 可能是相对路径（CI 里就是
@@ -11,6 +12,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ROOT="$(cd "${1:?用法: validate-config.sh <ZWRT 源码目录>}" && pwd)"
 cd "$ROOT"
+
+ZWRT_TARGET="${ZWRT_TARGET:-zte/zx279133}"
+case "$ZWRT_TARGET" in
+  zte/zx279133) device_re='^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' ;;
+  zx279131/generic) device_re='^CONFIG_TARGET_DEVICE_zx279131_generic_DEVICE_.*=y$' ;;
+  *) echo "::error::不支持的 ZWRT_TARGET: ${ZWRT_TARGET}"; exit 1 ;;
+esac
 
 make defconfig
 
@@ -71,7 +79,7 @@ if ! grep -q '^CONFIG_PACKAGE_firewall4=' .config; then
   rc=1
 fi
 
-enabled=$(grep -c '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config || true)
+enabled=$(grep -cE "${device_re}" .config || true)
 # ZWRT_DEVICES 由 gen-config.py 写进 GITHUB_ENV，只在 CI 里存在。
 # 本地直跑时该变量为空，这里退化为只报告实际启用的机型数，不做分母比较。
 if [ -n "${ZWRT_DEVICES:-}" ]; then
@@ -104,10 +112,10 @@ if [ "$rc" -eq 0 ]; then
   fi
 fi
 
-# 固件版本：设备上显示 "ZWRT Weekly <YYYYMMDD> <短哈希>"。
+# 固件版本：设备上显示 "ZWRT v4.0 <YYYYMMDD> <短哈希>"。
 # 它由两个符号拼成（DISTRIB_DESCRIPTION 是 "%D %V %C"）：
 #   CONFIG_VERSION_DIST   = ZWRT
-#   CONFIG_VERSION_NUMBER = Weekly <YYYYMMDD> <短哈希>
+#   CONFIG_VERSION_NUMBER = v4.0 <YYYYMMDD> <短哈希>
 # 经 include/version.mk 的 %D/%V 替换写进 /etc/openwrt_release、
 # /usr/lib/os-release、/etc/openwrt_version 与 /etc/banner。
 #
@@ -121,15 +129,15 @@ for opt in IMAGEOPT VERSIONOPT; do
   fi
 done
 
-if ! grep -q '^CONFIG_VERSION_NUMBER="Weekly [0-9]\{8\} [0-9a-f]\{7,40\}"$' .config; then
+if ! grep -q '^CONFIG_VERSION_NUMBER="v4\.0 [0-9]\{8\} [0-9a-f]\{7,40\}"$' .config; then
   actual=$(grep '^CONFIG_VERSION_NUMBER=' .config || echo "(未设置)")
-  echo "::error::CONFIG_VERSION_NUMBER 不是预期的 Weekly <YYYYMMDD> <短哈希>，实际为 ${actual}"
+  echo "::error::CONFIG_VERSION_NUMBER 不是预期的 v4.0 <YYYYMMDD> <短哈希>，实际为 ${actual}"
   rc=1
 fi
 
 if ! grep -q '^CONFIG_VERSION_DIST="ZWRT"$' .config; then
   actual=$(grep '^CONFIG_VERSION_DIST=' .config || echo "(未设置)")
-  echo "::error::CONFIG_VERSION_DIST 应为 ZWRT（设备上拼出 \"ZWRT Weekly ...\"），实际为 ${actual}"
+  echo "::error::CONFIG_VERSION_DIST 应为 ZWRT（设备上拼出 \"ZWRT v4.0 ...\"），实际为 ${actual}"
   rc=1
 fi
 
@@ -203,7 +211,7 @@ done
 
 # 按机型追加/移除包：只有带 USB 的机型该有 cifs-mount/samba4，
 # 非 LUCKY_EXCLUDED 的机型该有 lucky。
-usb_extra=$(grep -c '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_.*=".*"' .config || true)
+usb_extra=$(grep -c '^CONFIG_TARGET_DEVICE_PACKAGES_.*_DEVICE_.*=".*"' .config || true)
 if [ "${usb_extra:-0}" -eq 0 ]; then
   echo "::error::没有任何机型被追加专属包"
   rc=1
@@ -240,6 +248,16 @@ if grep -q '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_zxslc-sr1010-max=y$' .
     rc=1
   elif ! grep -q 'lucky' <<< "$sr1010max_line"; then
     echo "::error::SR1010-Max 应当带 lucky；它走 UBI 卷，不受 41 MiB 槽位限制"
+    rc=1
+  fi
+fi
+
+# SR7420 也是固定 rootfs 槽位（sr7420-mkfw.py HEADER_OFS-FS_OFS = 51.875 MiB），
+# 与 SR1010 同样排除 lucky。只在当前配置选中 SR7420 时检查。
+if grep -q '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_zxslc-sr7420=y$' .config; then
+  sr7420_line=$(grep '^CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_zxslc-sr7420="' .config || true)
+  if [ -n "$sr7420_line" ] && grep -q 'lucky' <<< "$sr7420_line"; then
+    echo "::error::SR7420 的按机型包配置里出现 lucky，固定 rootfs 槽位可能超出"
     rc=1
   fi
 fi

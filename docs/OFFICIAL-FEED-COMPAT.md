@@ -1,62 +1,52 @@
 # 官方源可用范围
 
 **结论：纯用户态的包可以直接从 immortalwrt 官方源装；内核、`kmod-*`、
-以及所有依赖 kmod 的包不行，只能走本仓库发布的 `zwrt-kmods`。**
+以及需要对应内核模块的包不行，只能走本仓库发布的软件包仓库。**
 
-这一页说明为什么、边界在哪、以及装之前该确认什么。
+本页说明适用边界；具体包版本会随 feeds 提交与快照变化，安装前请以设备上的
+`apk search` / `apk info` 为准。
 
 ---
 
-## 一、实测依据
+## 一、上游 next（v4.0）的变化
 
-以下数据全部在 2026-12-09 对解包出来的镜像与官方站实测得到。
+下面的历史实测来自 master 基线；next 的 feeds 配置已更新（`feeds.conf.default`
+固定了新的 luci、packages、routing、telephony 提交），使用前应重新确认。
 
-镜像侧（CI 产物 `CI 20261209_170310`，ZWRT 提交 `4cd1235`）：
+### master 时代的 target 源 404（next 已在上游修复）
 
-| 项目 | 值 |
+2026-12-09 对 master 产物（`CI 20261209_170310`，ZWRT 提交 `4cd1235`）实测：
+`include/feeds.mk` 的 `FeedSourcesAppendAPK` 把
+`<url>/targets/<board>/<subtarget>/packages/packages.adb` 写进
+`/etc/apk/repositories.d/distfeeds.list`，官方站没有自建的 `zte` target
+（HTTP 404），`apk update` 会整条失败，连带通用 feed 索引也拿不到。
+当时由本仓库一个临时补丁（附 `CONFIG_ZWRT_NO_TARGET_FEED`）注释掉该行；两者已随适配 next 删除。
+
+**上游 next 的 `include/feeds.mk` 已不再输出这条 target 包源，也不再为 `zte`
+board 写 kmods 源**，所以本仓库删除了该补丁与对应配置项。next 的 v4.0 固件
+默认只使用架构通用的官方 feeds（base/luci/packages/routing/telephony）；
+如果实际镜像的 `distfeeds.list` 仍出现自建 target 的 404 条目，请按上游
+feeds.mk 重新确认，而不是套用已删除的旧补丁。
+
+历史实测中官方通用 feed 可用、ABI 匹配（`aarch64_cortex-a53`）：
+
+| 项目 | master 历史值 |
 | :--- | :--- |
-| 内核 | `7.3.7` |
-| 架构 | `aarch64_cortex-a53` |
+| 内核 | `7.3.7`（next 已升到 Linux `7.3.9`） |
 | 包管理器 | `apk-openssl 3.0.5-r3` |
 | `libc` | `1.2.5-r5` |
 | `libgcc1` | `14.3.0-r5` |
 
-`/etc/apk/repositories.d/distfeeds.list` 里的条目与实测结果：
-
-| 条目 | HTTP | 说明 |
-| :--- | ---: | :--- |
-| `targets/zte/zx279133/packages/packages.adb` | **404** | 官方 `targets/` 下共 41 个 target，没有 `zte` |
-| `packages/aarch64_cortex-a53/base/packages.adb` | 200 | |
-| `packages/aarch64_cortex-a53/luci/packages.adb` | 200 | |
-| `packages/aarch64_cortex-a53/packages/packages.adb` | 200 | |
-| `packages/aarch64_cortex-a53/routing/packages.adb` | 200 | |
-| `packages/aarch64_cortex-a53/telephony/packages.adb` | 200 | |
-
-签名信任链成立：镜像内置的 `immortalwrt-25.12.pem` 与官方 keyring 包内同名文件
-SHA-256 相同，按 apk 3.0.5 的 key-id 算法（`SHA-512(EC 公钥 RAW point)[:16]`）
-算出的 id 与官方索引签名 id 完全一致，因此不需要额外导入公钥。
-
-ABI 一致：镜像里的 `libc`、`libgcc1`、`apk-openssl` 与官方源同名同版本，
-不存在「装上去就缺符号」的问题。
-
-### 为什么 target 源是 404
-
-`include/feeds.mk` 的 `FeedSourcesAppendAPK` 无条件把
-`<url>/targets/<board>/<subtarget>/packages/packages.adb` 写进 `distfeeds.list`。
-这对官方 target 是对的，但 ZWRT 的 `zte/zx279133` 是自建 target，官方站没有。
-
-`apk update` 遇到一条 404 会整条更新失败，连带通用 feed 的索引也拿不到。
-[`fix-distfeeds-target-feed-404.patch`](../scripts/patches/fix-distfeeds-target-feed-404.patch)
-默认把这一行注释掉，只留通用 feed；自己搭 target 源的人可以关掉
-`CONFIG_ZWRT_NO_TARGET_FEED` 恢复原行为。
+ABI 一致时纯用户态包无需重新编译即可安装；但官方索引的版本号会随快照变化，
+需要可复现时请保留下载的 `.apk` 或使用自建仓库。
 
 ---
 
-## 二、能装清单
+## 二、能装的包
 
 ### A. 纯用户态，装完即可用
 
-这一类不碰内核、不碰 LuCI 骨架，`apk add` 就能跑。
+这一类不碰内核、不碰 LuCI 骨架，`apk add` 就能跑（示例，以官方源实际索引为准）：
 
 `jq`、`curl`、`wget-ssl`、`bash`、`zsh`、`nano`、`htop`、`tmux`、`socat`、
 `rsync`、`git`、`aria2`、`unzip`、`tar`、`openssh-server`、`openssh-client`、
@@ -65,7 +55,7 @@ ABI 一致：镜像里的 `libc`、`libgcc1`、`apk-openssl` 与官方源同名�
 
 ### B. 用户态包存在，但要先补 kmod
 
-这些包在 feed 里都能搜到，装得上，但功能依赖对应的内核模块，缺了就是空壳：
+这些包在 feed 里能搜到、装得上，但功能依赖对应的内核模块，缺了就是空壳：
 
 | 包 | 缺什么 | 后果 |
 | :--- | :--- | :--- |
@@ -77,69 +67,48 @@ ABI 一致：镜像里的 `libc`、`libgcc1`、`apk-openssl` 与官方源同名�
 | `miniupnpd-iptables` | `kmod-nf-*`、`kmod-ipt-*` | 规则加不进去 |
 | `dnsmasq-full` | 视编译选项，可能需 `kmod-nf-*` | 高级特性不可用 |
 
-正确顺序是先从自建仓库补 kmod，再装用户态部分：
-
-```sh
-apk add --repository /tmp/zwrt-kmods kmod-wireguard kmod-tun
-apk add wireguard-tools openvpn-openssl
-```
+正确顺序是先从自建仓库补 kmod，再装用户态部分。v4.0 的压缩包与分支按目标区分：
+`zwrt-kmods-<目标ID>-<内核版本>-...tar.gz`，以及分支里的
+`targets/<board>/<subtarget>/kmods/<内核版本>-<发布号>-<vermagic>/`。
 
 ### C. LuCI 应用
 
-`luci` feed 共 3724 个包，其中 165 个 `luci-app-*`、158 个 `luci-i18n-*-zh-cn`、
-28 个 `luci-proto-*`、6 个主题（含 `luci-theme-argon`）。
-
-可直接装、且不与本仓库 LuCI 冲突的：
-
-- `luci-app-*` 里纯粹是前端 + 脚本的：`luci-app-ttyd`、`luci-app-uhttpd`、
-  `luci-app-ddns`、`luci-app-ddns-go`、`luci-app-sqm`、`luci-app-nlbwmon`、
-  `luci-app-statistics`、`luci-app-upnp`、`luci-app-vnstat2`、
-  `luci-app-commands`、`luci-app-aria2`、`luci-app-samba4`、
-  `luci-app-transmission`
-- 语言包：任意 `luci-i18n-<app>-zh-cn`
-- 主题：`luci-theme-argon` 等（本仓库默认主题是 Aurora，换主题前想清楚）
-
-### 各 feed 规模
-
-| feed | 包数 |
-| :--- | ---: |
-| `packages` | 4865 |
-| `luci` | 3724 |
-| `base` | 761 |
-| `telephony` | 873 |
-| `routing` | 56 |
+纯前端 + 脚本的 `luci-app-*`、对应 `luci-i18n-*-zh-cn` 通常可直接安装，例如
+`luci-app-ttyd`、`luci-app-uhttpd`、`luci-app-ddns`、`luci-app-ddns-go`、
+`luci-app-sqm`、`luci-app-statistics`、`luci-app-upnp`、`luci-app-vnstat2`、
+`luci-app-commands`、`luci-app-aria2`、`luci-app-samba4` 等；以官方源实际索引为准。
+本仓库默认主题是 Aurora，换主题前想清楚。
 
 ---
 
-## 三、不能装清单
+## 三、不能装的包
 
-### `kmod-*`：一个都没有
+### `kmod-*`：官方通用 feed 没有
 
-实测五个通用 feed 里 **`kmod-*` 前缀的包数量为 0**。官方的内核模块只放在
-`targets/<target>/kmods/<内核版本>-<发布号>-<vermagic>/` 下，而
-`targets/zte/` 不存在，所以 ZWRT 设备的 kmod 只能从本仓库的
-`zwrt-kmods-7.3.7-aarch64_cortex-a53-<日期>.tar.gz` 装。
+官方 `base/luci/packages/routing/telephony` 通用 feed 只含架构通用的用户态包；
+内核模块按 target 构建，官方站没有 `zte/zx279133` 或 `zx279131/generic` 的
+内核模块。即使拿官方其它 target 的 kmod 来装也没用——vermagic 不匹配
+（官方其它内核版本与本地不一样），`insmod` 会直接拒绝加载。
 
-即使把官方 `mediatek` 等 target 的 kmods 源加进来也没用——vermagic 不匹配
-（官方内核 `6.12.x`，本地 `7.3.7`），`insmod` 会直接拒绝加载。
+本仓库的 kmod 按 target 分开打包与发布：`zwrt-kmods-<目标ID>-*.tar.gz`，
+或 `ci-artifact` 分支 `targets/<目标>/<子目标>/kmods/<三段名>/`。不同 target
+（以及 ZX279133 与 ZX279132）vermagic 不同，不能混用。
 
 ### `kernel`、`base-files`
 
-同样不在通用 feed 里。这两个包换掉等于换系统，不属于「装软件」。
+同样不在通用 feed 里；这两个包换掉等于换系统，不属于「装软件」。v4.0 的
+`base-files` 与内核包位于各 target 的 `packages/` 下，随对应固件发布。
 
 ### 依赖 kmod 的用户态包
 
-见上面「B. 用户态包存在，但要先补 kmod」。它们的共同点是包本身能装上，
-`opkg`/`apk` 不会报错，但功能要内核模块配合。
+见上面「B」。共同点是包本身能装上，`opkg`/`apk` 不会报错，但功能要内核模块配合。
 
 ### 不要从官方源升级 LuCI 核心
 
 `luci-base`、`luci-mod-admin-full`、`luci-lib-nixio` 等是 LuCI 的骨架。
-官方 feed 里它们的版本是 `26.298.29275~c84adb9`，与本仓库编译时的版本未必一致。
-`apk upgrade` 一把梭会把 LuCI 核心换成官方版，和本仓库打的
-`fix-luci-missing-buildpackage.patch` 等改动叠加后容易出现白屏或菜单丢失。
-
-装 `luci-app-*` 时如果 apk 提示要连带升级 `luci-base`，先看清再确认。
+官方 feed 的版本与 next 固定提交 `fxfall/luci` 编译出的版本未必一致；
+`apk upgrade` 一把梭可能把 LuCI 核心换成官方快照版，与上游定制/本仓库补丁叠加后
+容易白屏或菜单丢失。装 `luci-app-*` 时若提示要连带升级 `luci-base`，先看清再确认。
 
 ---
 
@@ -148,31 +117,25 @@ apk add wireguard-tools openvpn-openssl
 | 风险 | 表现 | 处理 |
 | :--- | :--- | :--- |
 | `25.12-SNAPSHOT` 每日重建 | 今天能装的包明天版本号变了 | 需要可复现时把 `.apk` 下载留档 |
-| 上游升 `libc` 主版本 | 新包依赖 `libc >= 1.3`，本地是 `1.2.5`，报 `unsatisfiable constraints` | 等本仓库跟进 ZWRT 升级；不要手工替换 `libc` |
+| 上游升 `libc` 主版本 | 新包依赖 `libc >= 1.3`，本地版本较低，报 `unsatisfiable constraints` | 等本仓库跟进 ZWRT 升级；不要手工替换 `libc` |
 | `libc`/`libgcc1` 不在通用 feed | apk 无法自动升级它们 | 这是保护：ABI 不匹配时会明确报错，而不是装上去崩 |
-| 未打补丁的镜像 | `apk update` 报 target 源 404，通用 feed 索引也拿不到 | 确认 `distfeeds.list` 里 `targets/zte/...` 那行已被注释 |
+| 官方 feed 里的版本与固定 feeds 不一致 | 连带升级 LuCI 核心导致界面异常 | 优选用本仓库自建仓库；不要把 `luci-base` 升级到官方快照版 |
 | 镜像空间 | overlay 默认可用空间有限 | 大包（`dockerd`、`samba4`）先看 `df -h /overlay` |
 
 ---
 
 ## 五、操作建议
 
-装之前先确认 feed 状态：
+装之前先确认本机固件目标与 feeds 状态：
 
 ```sh
+. /etc/openwrt_release; echo "$DISTRIB_TARGET"      # zte/zx279133 或 zx279131/generic
 cat /etc/apk/repositories.d/distfeeds.list
 ```
 
-正常应该长这样——只有 `base` 与各通用 feed，`targets/` 那行是注释掉的：
-
-```
-# https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/targets/zte/zx279133/packages/packages.adb
-https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/packages/aarch64_cortex-a53/base/packages.adb
-https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/packages/aarch64_cortex-a53/luci/packages.adb
-...
-```
-
-然后：
+正常应只包含架构通用的官方 feeds（base/luci/packages/routing/telephony），
+不应再有指向自建 `targets/zte/...` 或 `targets/zx279131/...` 的 404 条目；
+若出现，先确认上游 `include/feeds.mk` 是否有新变化。
 
 ```sh
 apk update
@@ -180,11 +143,5 @@ apk add jq htop tmux          # 纯用户态，随便装
 apk add luci-app-ttyd         # 注意是否连带升级 luci-base
 ```
 
-内核模块一律从本仓库的 `zwrt-kmods-*.tar.gz` 解压后本地安装，不要指望官方源。
-
-### 补丁生效的前置条件
-
-`CONFIG_ZWRT_NO_TARGET_FEED` 定义在 `package/base-files/image-config.in`。
-如果某次构建后 `distfeeds.list` 里仍然有未注释的 `targets/` 行，说明 base-files
-没有重新配置——需要把该符号补进 `package/base-files/Makefile` 的
-`PKG_CONFIG_DEPENDS`，再重编 base-files。
+内核模块一律从本仓库对应目标（且与运行内核 vermagic 一致）的仓库安装，
+不要指望官方源。

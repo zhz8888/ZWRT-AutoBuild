@@ -1,8 +1,12 @@
-补上 6 个 luci 包缺失的 BuildPackage 调用。
+补上 13 个 luci 包缺失的 BuildPackage 调用（上游 next 全量扫描结果）。
 
 这些包的 Makefile 都正确 include 了 feeds/luci/luci.mk，但结尾只有一行
 注释「# call BuildPackage - OpenWrt buildroot signature」，没有真正的
-$(eval $(call BuildPackage,<包名>)) 调用。
+$(eval $(call BuildPackage,<包名>)) 调用。上游 next 的 v4.0 结构调整后
+缺失的包从 master 的 6 个扩展到 13 个：新增 zmesh/luci-app-zmesh、
+utils/luci-app-fwupdate、utils/luci-app-lxc、utils/luci-theme-aerowrt、
+zte/luci-app-zte-audit、zte/luci-app-zte-fttr 和
+zx279131/luci-app-zx279131-pon。
 
 后果：包系统扫不到它们，tmp/.config-package.in 里没有对应 config 项，
 即使 DEVICE_PACKAGES 明确引用，也会在镜像打包阶段报
@@ -16,32 +20,88 @@ $(eval $(call BuildPackage,<包名>)) 调用。
 
 补齐调用后，这些包都能正常进入配置与 apk 仓库。
 
-注意：原补丁含 7 个包，其中 luci-app-zte-mtwifi 已被 ZWRT 上游删除
-（提交 2cb74ac 之后），保留它会因找不到文件而让整个补丁应用失败。
-这里只保留仍存在的 6 个。
-
 diff --git a/package/fxfall/luci-app-flowproxy/Makefile b/package/fxfall/luci-app-flowproxy/Makefile
-index 3cb0639..85685c8 100644
+index 29d62a8..d4bca81 100644
 --- a/package/fxfall/luci-app-flowproxy/Makefile
 +++ b/package/fxfall/luci-app-flowproxy/Makefile
-@@ -57,3 +57,5 @@ endef
+@@ -61,3 +61,5 @@ endef
  include $(TOPDIR)/feeds/luci/luci.mk
  
  # call BuildPackage - OpenWrt buildroot signature
 +
 +$(eval $(call BuildPackage,luci-app-flowproxy))
 diff --git a/package/fxfall/luci-theme-design/Makefile b/package/fxfall/luci-theme-design/Makefile
-index 7530850..356c0e2 100755
+index 6e58f2e..0550b42 100644
 --- a/package/fxfall/luci-theme-design/Makefile
 +++ b/package/fxfall/luci-theme-design/Makefile
-@@ -22,3 +22,5 @@ endef
+@@ -29,3 +29,5 @@ endef
  include $(TOPDIR)/feeds/luci/luci.mk
  
  # call BuildPackage - OpenWrt buildroot signature
 +
 +$(eval $(call BuildPackage,luci-theme-design))
+diff --git a/package/fxfall/zmesh/luci-app-zmesh/Makefile b/package/fxfall/zmesh/luci-app-zmesh/Makefile
+index edd208e..e995ea3 100644
+--- a/package/fxfall/zmesh/luci-app-zmesh/Makefile
++++ b/package/fxfall/zmesh/luci-app-zmesh/Makefile
+@@ -25,3 +25,5 @@ endef
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zmesh))
+diff --git a/package/utils/luci-app-fwupdate/Makefile b/package/utils/luci-app-fwupdate/Makefile
+index 71c43c1..7d07305 100644
+--- a/package/utils/luci-app-fwupdate/Makefile
++++ b/package/utils/luci-app-fwupdate/Makefile
+@@ -11,3 +11,5 @@ PKG_LICENSE:=GPL-2.0-only
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-fwupdate))
+diff --git a/package/utils/luci-app-lxc/Makefile b/package/utils/luci-app-lxc/Makefile
+index 7c39513..140f0a5 100644
+--- a/package/utils/luci-app-lxc/Makefile
++++ b/package/utils/luci-app-lxc/Makefile
+@@ -19,3 +19,5 @@ PKG_MAINTAINER:=Paul Donald <newtwen+github@gmail.com>
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-lxc))
+diff --git a/package/utils/luci-theme-aerowrt/Makefile b/package/utils/luci-theme-aerowrt/Makefile
+index f684945..5a76b65 100644
+--- a/package/utils/luci-theme-aerowrt/Makefile
++++ b/package/utils/luci-theme-aerowrt/Makefile
+@@ -40,3 +40,5 @@ define Build/Prepare/luci-theme-aerowrt
+ endef
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-theme-aerowrt))
+diff --git a/package/zte/luci-app-zte-audit/Makefile b/package/zte/luci-app-zte-audit/Makefile
+index ed3cfc6..b4ab235 100644
+--- a/package/zte/luci-app-zte-audit/Makefile
++++ b/package/zte/luci-app-zte-audit/Makefile
+@@ -13,3 +13,5 @@ PKG_LICENSE:=GPL-2.0-only
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zte-audit))
+diff --git a/package/zte/luci-app-zte-fttr/Makefile b/package/zte/luci-app-zte-fttr/Makefile
+index b468581..3f8b3d7 100644
+--- a/package/zte/luci-app-zte-fttr/Makefile
++++ b/package/zte/luci-app-zte-fttr/Makefile
+@@ -13,3 +13,5 @@ PKG_LICENSE:=GPL-2.0-only
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zte-fttr))
 diff --git a/package/zte/luci-app-zte-fwslot/Makefile b/package/zte/luci-app-zte-fwslot/Makefile
-index 6449ce9..c44872f 100644
+index 4b0bcad..3798fc3 100644
 --- a/package/zte/luci-app-zte-fwslot/Makefile
 +++ b/package/zte/luci-app-zte-fwslot/Makefile
 @@ -12,3 +12,5 @@ PKG_LICENSE:=GPL-2.0-only
@@ -51,7 +111,7 @@ index 6449ce9..c44872f 100644
 +
 +$(eval $(call BuildPackage,luci-app-zte-fwslot))
 diff --git a/package/zte/luci-app-zte-iptv/Makefile b/package/zte/luci-app-zte-iptv/Makefile
-index 7a7a08c..e1e5cd3 100644
+index 68d1f97..bec7883 100644
 --- a/package/zte/luci-app-zte-iptv/Makefile
 +++ b/package/zte/luci-app-zte-iptv/Makefile
 @@ -23,3 +23,5 @@ endef
@@ -61,7 +121,7 @@ index 7a7a08c..e1e5cd3 100644
 +
 +$(eval $(call BuildPackage,luci-app-zte-iptv))
 diff --git a/package/zte/luci-app-zte-pon/Makefile b/package/zte/luci-app-zte-pon/Makefile
-index 0507d47..055a628 100644
+index 26e125d..2585d30 100644
 --- a/package/zte/luci-app-zte-pon/Makefile
 +++ b/package/zte/luci-app-zte-pon/Makefile
 @@ -13,3 +13,5 @@ PKG_LICENSE:=GPL-2.0-only
@@ -71,12 +131,22 @@ index 0507d47..055a628 100644
 +
 +$(eval $(call BuildPackage,luci-app-zte-pon))
 diff --git a/package/zte/luci-app-zte-sqm/Makefile b/package/zte/luci-app-zte-sqm/Makefile
-index 158afe6..1d4edc5 100644
+index 11065af..a7e0535 100644
 --- a/package/zte/luci-app-zte-sqm/Makefile
 +++ b/package/zte/luci-app-zte-sqm/Makefile
-@@ -19,3 +19,5 @@ endef
+@@ -31,3 +31,5 @@ endef
  include $(TOPDIR)/feeds/luci/luci.mk
  
  # call BuildPackage - OpenWrt buildroot signature
 +
 +$(eval $(call BuildPackage,luci-app-zte-sqm))
+diff --git a/package/zx279131/luci-app-zx279131-pon/Makefile b/package/zx279131/luci-app-zx279131-pon/Makefile
+index bcbadde..24220e7 100644
+--- a/package/zx279131/luci-app-zx279131-pon/Makefile
++++ b/package/zx279131/luci-app-zx279131-pon/Makefile
+@@ -13,3 +13,5 @@ PKG_LICENSE:=GPL-2.0-only
+ include $(TOPDIR)/feeds/luci/luci.mk
+ 
+ # call BuildPackage - OpenWrt buildroot signature
++
++$(eval $(call BuildPackage,luci-app-zx279131-pon))

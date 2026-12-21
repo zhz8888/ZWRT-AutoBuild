@@ -2,11 +2,12 @@
 
 为 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 提供自动化构建与发布流水线的仓库。
 
-每周自动触发一次，也可手动运行：编译 ZTE **zx279133 / zx279132**（ARM64 Cortex-A53）家族
-全部机型的固件镜像，并把镜像、软件包仓库与内核模块仓库一起发布。
+每周自动触发一次，也可手动运行：按上游 **next 主线（ZWRT v4.0）** 的构建体系，
+分别编译 `zte/zx279133` 与 `zx279131/generic` 两个 target 的全部机型固件镜像，
+并把镜像、软件包仓库与内核模块仓库一起发布。
 
-默认**只编镜像实际需要的**软件包与内核模块，不追求「全量」。全量编会在内核 7.3 上
-逐个撞到 ZWRT 上游的 FILES/DEPENDS 声明缺陷（详见[编译范围](#编译范围)）。
+默认**只编镜像实际需要的**软件包与内核模块，不追求「全量」。两个 target 的
+`.config` 不能合并（OpenWrt 的 TARGET 是 Kconfig 单选），工作流按 target 矩阵分别构建。
 
 ## 目录结构
 
@@ -20,7 +21,7 @@
 │   ├── prepare-tree.sh                   # 克隆外部软件包仓库、更新安装 feeds
 │   ├── aurora-default-theme.sh           # 把 Aurora 设为默认 LuCI 主题
 │   ├── apply-patches.sh                  # 应用 scripts/patches/ 下的上游修正补丁
-│   ├── patches/                          # 内核 7.3 与 luci 的上游修正补丁
+│   ├── patches/                          # luci 与 fwupdate 的上游修正补丁
 │   ├── gen-config.py                     # 扫描机型、生成 .config、清理孤立子选项
 │   ├── validate-config.sh                # 校验配置并执行 defconfig
 │   ├── download-sources.sh               # 预下载源码包（失败时列出清单）
@@ -63,7 +64,7 @@
 
 | 参数 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `ref` | `master` | 要构建的 ZWRT 分支 / 标签 / 提交 |
+| `ref` | `next` | 要构建的 ZWRT 分支 / 标签 / 提交 |
 | `devices` | 空 | 机型 slug，空格分隔；留空表示构建全部机型 |
 | `build_packages` | `false` | 额外编出全量用户态软件包仓库（`CONFIG_ALL`） |
 | `build_all_kmods` | `false` | 额外全量编出内核模块（`CONFIG_ALL_KMODS`） |
@@ -75,7 +76,7 @@
 
 ## 提交固化
 
-编译耗时数小时。若直接用分支名（默认 `master`）检出，期间上游推送新提交会导致：
+编译耗时数小时。若直接用分支名（默认 `next`）检出，期间上游推送新提交会导致：
 产物与记录的哈希对不上，同一条工作流两次运行也可能编出不同的代码。
 
 因此构建开始前会先执行 [scripts/resolve-commit.sh](scripts/resolve-commit.sh)，
@@ -94,18 +95,13 @@
 
 | 补丁 | 修正内容 |
 | :--- | :--- |
-| `fix-kernel-7.3-crc-paths.patch` | 内核 7.3 把 `lib/` 下代码移进 `crc/` 等子目录，kmod 的 FILES 仍指向旧路径 |
-| `fix-kernel-7.3-netfs-module.patch` | `netfs.ko` 的模块/内置判定与上游不一致，导致 kmod 空依赖 |
-| `fix-kernel-7.3-krb5-module.patch` | 内核 7.3 把 krb5 拆成独立模块，`kmod-fs-nfs-common-rpcsec` 缺依赖 |
-| `fix-luci-missing-buildpackage.patch` | 6 个 luci 包缺 `BuildPackage` 调用，编译阶段直接失败（原 7 个，其中 1 个已被上游删除） |
-| `fix-distfeeds-target-feed-404.patch` | `distfeeds.list` 里的 target 源在官方站是 404，`apk update` 会整条失败；默认注释掉，只留通用 feed |
-| `remove-luci-theme-design.patch` | 从 `DEVICE_PACKAGES` 移除 design 主题，并删除把默认主题指向它的 uci-defaults |
+| `fix-luci-missing-buildpackage.patch` | 13 个 luci 包缺 `BuildPackage` 调用，编译阶段直接失败（v4.0 新增的 zmesh/luci-app-fwupdate/luci-app-lxc/luci-theme-aerowrt/zte-audit/zte-fttr/zx279131-pon 等） |
+| `remove-luci-theme-design.patch` | 从三处 `DEVICE_PACKAGES` 移除 design 主题，并删除把默认主题指向它的 uci-defaults |
+| `fix-fwupdate-verify-signed-releases.patch` | 本仓库的 fwupdate 签名验签改造（Ed25519 发布清单、目标 profiles、SHA-256 校验） |
 
-**跳过前 3 个内核补丁中的任意一个，都会导致 `package/kernel/linux` 整体失败，
-所有机型镜像都产不出来**——一个 kmod 的路径或依赖声明错误就能拖垮整次构建。
-`fix-luci` 被跳过后，镜像打包会因缺少 luci 包失败；`fix-distfeeds` 不影响编译，
-但决定设备装好之后能不能正常用 `apk`。详见
-[官方源可用范围](docs/OFFICIAL-FEED-COMPAT.md)。
+上游 next 已修复 master 时代的内核 7.3 kmod FILES/DEPENDS 缺陷和 distfeeds
+target 源问题，对应的四个补丁已从本仓库删除。`fix-luci` 被跳过后，镜像打包
+会因缺少 luci 包失败。详见 [官方源可用范围](docs/OFFICIAL-FEED-COMPAT.md)。
 
 ## 编译范围
 
@@ -113,7 +109,7 @@
 
 | 层级 | 决定因素 | 默认 |
 | :--- | :--- | :--- |
-| 机型 | `devices` 输入，留空为全部 15 款 | 全部 |
+| 机型 | `devices` 输入，留空为全部 31 款（两个 target 分别构建） | 全部 |
 | 用户态包 | 各机型 `DEVICE_PACKAGES` + `EXTRA_PACKAGES` 及其依赖 | 仅所需 |
 | 内核模块 | 上述包的 kmod 依赖 | 仅所需 |
 
@@ -151,19 +147,19 @@
 | `luci-app-samba4` | Samba 4 文件服务器（依赖 `samba4-server`） |
 | `luci-i18n-samba4-zh-cn` | 上者的中文语言包 |
 
-不带 USB 的机型一个都不装。机型清单见同文件的 `USB_DEVICES`（12 台），
-被排除的三台：`zte_f7005tv3`（DTS 注释 `usb=0`，控制器均 `disabled`）、
-`zte_f7015tv3`（`no external USB ports`）、
-`zte_g7715v5`（只 include `zx279133.dtsi`，无 `&usb` 覆盖）。
+不带 USB 的机型一个都不装。机型清单见同文件的 `USB_DEVICES`（27 台，均为
+`zte/zx279133` 机型）。没有 USB 的：`cmdc_dcmg150`、`zte_f7005tv3`
+（DTS 注释 `usb=0`）、`zte_f7015tv3`（`no external USB ports`）以及
+`zx279131/generic` 的 `ruijie_t60g`。
 
 实现上有两个不能省的细节：
 
 - 这些包用 `CONFIG_PACKAGE_*=m`，**不能用 `=y`**。`=y` 会装进所有机型共用的
   `root.orig-<board>`（`include/rootfs.mk` 的 `TARGET_DIR_ORIG`），无 USB 的
   机型也会带上。`=m` 只编出 `.apk`，是否进镜像由机型列表决定。
-- 装进镜像靠 `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_<slug>`，
-  即 `include/image.mk:561` 的 `DEVICE_EXTRA_PACKAGES`，需
-  `CONFIG_TARGET_PER_DEVICE_ROOTFS=y`（本仓库已开）。
+- 装进镜像靠 `CONFIG_TARGET_DEVICE_PACKAGES_<board>_<subtarget>_DEVICE_<slug>`
+  （zte 为 `zte_zx279133`，zx279131 为 `zx279131_generic`），即
+  `include/image.mk` 的 `DEVICE_EXTRA_PACKAGES`，需 `CONFIG_TARGET_PER_DEVICE_ROOTFS=y`（本仓库已开）。
 
 语言包不能单独存在：i18n 包的 `DEPENDS` 是它本体的包名（`luci.mk` 的
 `LuciTranslation`），所以 app 与 i18n 必须成对出现，四个包一起装。
@@ -171,12 +167,8 @@
 `kmod-fs-cifs`、`samba4-server` 同样用 `=m` 编出，否则打包该机型 rootfs 时
 `apk add` 找不到包。
 
-已知的上游缺陷（全量编 kmod 时才会撞到，不影响固件本身）：
-
-- `dma-buf`：`dma-shared-buffer.ko` 已并入 `dma-buf.o`（obj-y 内置）
-- `libie` / `libeth`：内核拆成 `libie_adminq` / `libie_fwlog` / `libeth_xdp`
-- `sound-core`：`snd-compress.ko` 因 `CONFIG_SOUND` 未开而不产出
-- `iio-bme680`、`phy-airoha-en8811h`、`ixgbe`：FILES/DEPENDS 不全
+（上游 next 已在内核 kmod 定义中修复 master 时代 7.3 的 FILES/DEPENDS 缺陷，
+不再需要这些规避补丁。）
 
 ### 孤立子选项清理
 
@@ -189,33 +181,47 @@ aarch64 上默认开启、rclone 的 webui 也是，但本体包并未选中—�
 
 ## 支持的机型
 
-机型清单由 `scripts/gen-config.py` 从 ZWRT 源码树的
-`target/linux/zte/image/**/*.mk` 中扫描 `TARGET_DEVICES +=` 自动得出，
-新增普通机型时无需修改本仓库；但新增**带 USB 接口**的机型需要同步
+机型清单由 `scripts/gen-config.py` 从两个 target 的 `target/linux/<board>/image/**/*.mk` 中扫描
+`TARGET_DEVICES +=` 自动得出，新增普通机型时无需修改本仓库；但新增**带 USB 接口**的机型需要同步
 `scripts/gen-config.py` 的 `USB_DEVICES`，否则不会自动追加 cifs/samba 包。
-当前共 15 款：
+当前共 31 款：`zte/zx279133` 30 款、`zx279131/generic` 1 款。
 
-| 机型型号 | 机型 slug | 定义位置 |
+| 机型 slug | 目标 | 定义位置 |
 | :--- | :--- | :--- |
-| ZTE ZXSLC SR1010 | `zte_zxslc-sr1010` | `image/routers.mk` |
-| ZTE ZXSLC SR1010 Max | `zte_zxslc-sr1010-max` | `image/routers.mk` |
-| STAR SG350H | `star_sg350h` | `image/pon-onus.mk` |
-| CMDC HX5-9saLite | `cmdc_hx5-9salite` | `image/pon-onus.mk` |
-| ZTE ZXHN F7005MV3 | `zte_f7005mv3` | `image/pon-onus.mk` |
-| ZTE ZXHN F7005TV3 | `zte_f7005tv3` | `image/boards/community/` |
-| ZTE ZXHN G7615 | `zte_g7615` | `image/pon-onus.mk` |
-| ZTE ZXHN G7615AV5 | `zte_g7615av5` | `image/boards/community/` |
-| ZTE ZXHN G7615V2 | `zte_g7615v2` | `image/boards/community/` |
-| ZTE ZXHN F7015TV3 | `zte_f7015tv3` | `image/boards/community/` |
-| ZTE ZXHN F7015UV3b | `zte_f7015uv3b` | `image/boards/community/` |
-| ZTE ZXHN F7615UV3b | `zte_f7615uv3b` | `image/boards/community/` |
-| Skyworth SK-D840N | `skyworth_sk-d840n` | `image/boards/community/` |
-| Skyworth SK-D849N CU | `skyworth_sk-d849n-cu` | `image/boards/community/` |
-| ZTE ZXHN G7715V5 | `zte_g7715v5` | `image/boards/community/` |
+| `cmcc_fxm6000` | zte/zx279133 | zte/image/boards/community/cmcc_fxm6000.mk |
+| `cmdc_dcmg150` | zte/zx279133 | zte/image/boards/community/cmdc_dcmg150.mk |
+| `cmdc_hx5-9salite` | zte/zx279133 | zte/image/boards/community/cmdc_hx5-9salite.mk |
+| `skyworth_sk-d840n` | zte/zx279133 | zte/image/boards/community/skyworth_sk-d840n.mk |
+| `skyworth_sk-d841n` | zte/zx279133 | zte/image/boards/community/skyworth_sk-d841n.mk |
+| `skyworth_sk-d847n` | zte/zx279133 | zte/image/boards/community/skyworth_sk-d847n.mk |
+| `skyworth_sk-d849n-cu` | zte/zx279133 | zte/image/boards/community/skyworth_sk-d849n-cu.mk |
+| `star_sg651h` | zte/zx279133 | zte/image/boards/community/star_sg651h.mk |
+| `star_sg659hz` | zte/zx279133 | zte/image/boards/community/star_sg659hz.mk |
+| `zte_f7005tv3` | zte/zx279133 | zte/image/boards/community/zte_f7005tv3.mk |
+| `zte_f7015mv3` | zte/zx279133 | zte/image/boards/community/zte_f7015mv3.mk |
+| `zte_f7015tv3` | zte/zx279133 | zte/image/boards/community/zte_f7015tv3.mk |
+| `zte_f7015uv3b` | zte/zx279133 | zte/image/boards/community/zte_f7015uv3b.mk |
+| `zte_f7615mv3` | zte/zx279133 | zte/image/boards/community/zte_f7615mv3.mk |
+| `zte_f7615mv30` | zte/zx279133 | zte/image/boards/community/zte_f7615mv30.mk |
+| `zte_f7615uv3b` | zte/zx279133 | zte/image/boards/community/zte_f7615uv3b.mk |
+| `zte_g100s-17n3` | zte/zx279133 | zte/image/boards/community/zte_g100s-17n3.mk |
+| `zte_g7606v6` | zte/zx279133 | zte/image/boards/community/zte_g7606v6.mk |
+| `zte_g7611v2` | zte/zx279133 | zte/image/boards/community/zte_g7611v2.mk |
+| `zte_g7615a` | zte/zx279133 | zte/image/boards/community/zte_g7615a.mk |
+| `zte_g7615av5` | zte/zx279133 | zte/image/boards/community/zte_g7615av5.mk |
+| `zte_g7615v2` | zte/zx279133 | zte/image/boards/community/zte_g7615v2.mk |
+| `zte_g7715v5` | zte/zx279133 | zte/image/boards/community/zte_g7715v5.mk |
+| `zte_hx5_fm1pro` | zte/zx279133 | zte/image/boards/community/zte_hx5_fm1pro.mk |
+| `zte_zxslc-sr7420` | zte/zx279133 | zte/image/boards/community/zte_sr7420.mk |
+| `star_sg350h` | zte/zx279133 | zte/image/pon-onus.mk |
+| `zte_f7005mv3` | zte/zx279133 | zte/image/pon-onus.mk |
+| `zte_g7615` | zte/zx279133 | zte/image/pon-onus.mk |
+| `zte_zxslc-sr1010` | zte/zx279133 | zte/image/routers.mk |
+| `zte_zxslc-sr1010-max` | zte/zx279133 | zte/image/routers.mk |
+| `ruijie_t60g` | zx279131/generic | zx279131/image/boards/ruijie_t60g.mk |
 
-其中两款**只有 initramfs、没有 sysupgrade 镜像**，属正常现象：
-`zte_g7615` 是 ZX279132 子目标；`zte_g7715v5` 的 profile 里 `IMAGES :=` 显式留空，
-SPI-NAND 分区待 SecBoot 验证。
+上游 next 的 `IMAGES :=` 显式留空的仅内存版机型只产出 `initramfs.itb`，这是正常设计；
+`zte_zxslc-sr7420` 需传入 `SR7420_UBOOT_BIN` / `SR7420_HEADER_BIN` 才出 `sysupgrade.bin`。
 
 ## 额外软件包
 
@@ -237,21 +243,26 @@ SPI-NAND 分区待 SecBoot 验证。
 
 `defconfig` 之后会逐个校验这些包没有被依赖裁剪掉，缺失即报错。
 
-### SR1010 不装 lucky
+### 固定 rootfs 槽位机型不装 lucky
 
 `lucky` 与 `luci-app-lucky` 只编成 `=m`（进包仓库但不进共用 rootfs），
 再由 `CONFIG_TARGET_DEVICE_PACKAGES_*` 决定装进哪些机型：除
-`zte_zxslc-sr1010` 外的 14 台都装。
+`zte_zxslc-sr1010`、`zte_zxslc-sr7420` 外的 29 台都装（含 zx279131 的
+`ruijie_t60g`，它只有 initramfs，不受固定槽位约束）。
 
-原因：SR1010（非 Max）是唯一把 rootfs 塞进固定固件槽位的机型——
-`sr1010-firmware` 走 `sr1010-mkfw.py`，`SLOT_SIZE = 0x2900000`（41 MiB），
-扣掉 8 个坏块预留后上限 0x27e0000（39.88 MiB）。而 `lucky` 是静态链接的
-aarch64 单文件（14.3 MB），`xz -9e` 压缩后体积不变，在 squashfs 里实打实
-占 13.6 MB——实测含它 23.37 MB、不含 9.73 MB。samba4 一族进来后总超限
-2.14 MB。
+原因：
 
-其余机型（含 SR1010-Max）都走 `sysupgrade-tar`，rootfs 落在 UBI 卷里，
-不受这个槽位限制，lucky 照常安装。
+- SR1010（非 Max）把 rootfs 塞进固定固件槽位：`sr1010-firmware` 走
+  `sr1010-mkfw.py`，`SLOT_SIZE = 0x2900000`（41 MiB），扣掉 8 个坏块预留后
+  上限 0x27e0000（39.88 MiB）。`lucky` 是静态链接的 aarch64 单文件
+  （14.3 MB），`xz -9e` 压缩后体积不变，在 squashfs 里实打实占 13.6 MB——
+  实测含它 23.37 MB、不含 9.73 MB。samba4 一族进来后总超限 2.14 MB。
+- `zte_zxslc-sr7420` 是 next/v4.0 新增的固定槽位机型：`sr7420-mkfw.py`
+  的根文件系统区为 `HEADER_OFS - FS_OFS = 0x33E0000`（51.875 MiB），
+  与 SR1010 同类；按同样口径先排除 lucky 留足余量（未在 CI 中实测其占用）。
+
+其余机型（含 SR1010-Max）的 rootfs 落在 UBI 动态卷或只编 initramfs，
+不受这个固定槽位限制，lucky 照常安装。
 
 **为什么不能「全局 `=y` + 按机型 `-lucky`」**：`luci-app-lucky` 的
 `LUCI_DEPENDS` 写死了 `+lucky`，打包时 `apk del lucky` 会被依赖检查拒绝；
@@ -265,9 +276,10 @@ lucky 的 13.6 MB 分毫未动，仍超限 0.44 MB。
 Aurora 被设为默认 LuCI 主题，`luci-theme-bootstrap` 仍照常安装，可在 LuCI
 中随时切回。
 
-`luci-theme-design` 不再安装。它被 ZWRT 上游写死在两处 `DEVICE_PACKAGES`
+`luci-theme-design` 不再安装。它被 ZWRT next 写死在三处 `DEVICE_PACKAGES`
 （`pon-onus.mk` 的 `ZTE_ONU_COMMON_PACKAGES`、`routers.mk` 的
-`ZTE_SR1010_COMMON_PACKAGES`），只改 `.config` 会被 `defconfig` 重新拉回，
+`ZTE_SR1010_COMMON_PACKAGES`、`zx279131/image/zx279131-onu.mk` 的
+`ZX279131_ONU_COMMON_PACKAGES`），只改 `.config` 会被 `defconfig` 重新拉回，
 因此由 [`scripts/patches/remove-luci-theme-design.patch`](scripts/patches/remove-luci-theme-design.patch)
 移除，同时删掉把默认主题指向 `/luci-static/design` 的 `99-zx279133-theme`。
 实测它在 SR1010 的 squashfs 里占 0.28 MB。
@@ -279,52 +291,58 @@ Aurora 的默认主题由 `zz-99-zwrt-aurora` 设置。`/etc/uci-defaults` 按�
 
 产物有两条发布渠道：GitHub Release（固件 + 压缩包）与 `ci-artifact/<北京时间>` 分支（固件 + 原始 `.apk`）。
 
-以一次全量构建为例（机型与 feeds 数量会随上游变化，以下为历史 14 机型构建数据）：
-12 个 sysupgrade 镜像、14 个 initramfs、145 个 kmod 包、17 个 Target 包、
-177 个 feeds 包（base 138 / luci 29 / packages 10）。
+每个 target 单独编译、单独打包；镜像与包数量随上游机型与 feeds 变化，构建摘要与
+`BUILD-INFO.md` 会记录实际数字。上游 next（v4.0）当前扫描到 31 款机型（两个 target），
+其中部分机型只有 initramfs。
 
 ### GitHub Release
 
-Release 中会包含（以下为历史全量构建的产物种类，数量随上游机型与包变化）：
+Release 是多个 target 产物的扁平合集：
 
 | 文件 | 说明 |
 | :--- | :--- |
 | `*-squashfs-sysupgrade.bin` | 各机型固件镜像 |
 | `*-initramfs.itb` | 各机型内存引导镜像 |
-| `immortalwrt-zte-zx279133.manifest` | 镜像内已安装软件包清单 |
-| `profiles.json` | 机型元数据 |
-| `config.buildinfo` / `feeds.buildinfo` / `version.buildinfo` | 配置、feeds 与版本信息 |
-| `zwrt-packages-aarch64_cortex-a53-<日期>.tar.gz` | 用户态软件包仓库 |
-| `zwrt-kmods-<内核版本>-aarch64_cortex-a53-<日期>.tar.gz` | 内核模块仓库 |
+| `*.manifest` | 镜像内已安装软件包清单（文件名带版本与目标） |
+| `profiles.json` | 主目标 `zte/zx279133` 的机型与镜像元数据 |
+| `profiles-<目标ID>.json` | 其余目标的元数据，如 `profiles-zx279131-generic.json` |
+| `config.buildinfo` / `feeds.buildinfo` / `version.buildinfo` | 主目标的配置、feeds 与版本信息 |
+| `<目标ID>-config.buildinfo` 等 | 其余目标的同名元数据按目标加前缀，避免展平重名 |
+| `zwrt-packages-<目标ID>-aarch64_cortex-a53-<日期>.tar.gz` | 该目标的用户态软件包仓库（含全局 feeds 与该 target 专属包） |
+| `zwrt-kmods-<目标ID>-<内核版本>-aarch64_cortex-a53-<日期>.tar.gz` | 该目标的内核模块仓库 |
 | `public-key.pem` | apk 软件包索引签名公钥 |
 | `sha256sums.txt` | 上述产物与构建元数据的 SHA-256 清单 |
 | `sha256sums.txt.sig` | 用独立固件发布私钥对清单生成的 Ed25519 分离式签名 |
 
-压缩包内部结构与 OpenWrt 软件源保持一致：
+`<目标ID>` 为 `<board>-<subtarget>`：`zte-zx279133`、`zx279131-generic`。
+压缩包内部结构与 OpenWrt 软件源保持一致（每个 target 的压缩包各自自包含）：
 
 ```
-zwrt-packages-*.tar.gz
+zwrt-packages-<目标ID>-*.tar.gz
 └── aarch64_cortex-a53/
     ├── base/  luci/  packages/  ...   # 各 feed
-    └── target/                        # 目标平台专属包
+    └── target/                        # 该 target 专属包
 
-zwrt-kmods-*.tar.gz
+zwrt-kmods-<目标ID>-*.tar.gz
 └── <内核版本>/
     └── kmod-*.apk
 ```
 
 ### ci-artifact 分支
 
-每次构建会把固件、kmod 与 Target 软件包推送到一个新分支，
+每次构建会把所有已构建 target 的固件、kmod 与 Target 软件包推送到一个新分支，
+每个 target 各占 `targets/<board>/<subtarget>/` 一棵子树（ZX279132 机型的固件仍属于 `zte/zx279133` 目标，
+文件名由上游规则加 `zx279132` 前缀）。
+
 分支名为 `ci-artifact/<北京时间>`，时间格式 `YYYYMMDD-HHmmss`（如 `ci-artifact/20261209-092508`）。
 
 分支目录**完全对齐 immortalwrt 官方软件仓库**的 `targets/` 布局，可直接作为 feeds 源：
 
 ```
-targets/zte/zx279133/
-├── immortalwrt-zte-zx279133-<机型>-squashfs-sysupgrade.bin
-├── immortalwrt-zte-zx279133-<机型>-initramfs.itb
-├── immortalwrt-zte-zx279133.manifest
+targets/<board>/<subtarget>/                     # 如 zte/zx279133、zx279131/generic
+├── zwrt-v4.0-<日期>-<短哈希>-<机型>-squashfs-sysupgrade.bin
+├── zwrt-v4.0-<日期>-<短哈希>-<机型>-initramfs.itb
+├── *.manifest
 ├── profiles.json
 ├── config.buildinfo / feeds.buildinfo / version.buildinfo
 ├── public-key.pem                                apk 索引签名公钥
@@ -352,7 +370,7 @@ targets/zte/zx279133/
 而 kmod 还绑定 vermagic，合并成一份会丢失这个关键维度。
 
 `kmods/` 子目录名由内核版本、发布号与 vermagic 三段拼成
-（如 `7.3.7-1-399581f02c0407e9a55f9b1d6ca3705b`），与官方一致 ——
+（如实测 zte 目标的 `7.3.9-1-895a4831923f0a14939fff484ee5af86`、zx279131 目标的 `7.3.9-1-7d9587a7944044b6977bff604b20d1f0`），与官方一致 ——
 kmod 只能安装到 vermagic 完全相同的内核上，三段缺一不可。
 
 分支根目录另有 `sha256sums.txt` 与 `BUILD-INFO.md`（记录 ZWRT 引用、内核版本、各目录文件数）。
@@ -385,20 +403,22 @@ apk 索引签名只保护软件包安装；固件镜像、软件包压缩包与�
   **`FIRMWARE_SIGN_KEY`** 读取；本地开发时可放在被 `.gitignore` 忽略的
   `.keys/firmware-signing.key`。
 - `compose-release.sh` 生成 `sha256sums.txt`，覆盖全部固件、软件包压缩包、
-  `public-key.pem`、`profiles.json`、`*.manifest` 与 `*.buildinfo`。`sign-release.sh` 用私钥
-  生成 `sha256sums.txt.sig`；密钥缺失、与仓库公钥不配对或签名自检失败时
-  `publish` job 直接失败，不会发布未签名清单。
+  `public-key.pem`、各目标的 `profiles*.json`、`*.manifest` 与 `*.buildinfo`。
+  `sign-release.sh` 用私钥生成 `sha256sums.txt.sig`；密钥缺失、与仓库公钥不配对或
+  签名自检失败时 `publish` job 直接失败，不会发布未签名清单。
 - 构建阶段由 `install-firmware-signing-key.sh` 把公钥铺进源码树，
   `fwupdate` 把它安装到设备只读 rootfs 的 `/etc/fwupdate/firmware-signing.pub`，
   并依赖 `usign` 做 Ed25519 验签。公钥不是 conffile，随新固件升级而更新。
 - 设备端 `fwupdate` 默认检查 `zhz8888/ZWRT-AutoBuild`；从旧固件升级时若保留了
   上游默认的 `cnjn/immortalwrt` conffile，首次启动会迁移到本仓库且不改动自定义配置。
-  每次 `check` 都下载 `sha256sums.txt.sig`、`sha256sums.txt`、`profiles.json`：
-  先以内置公钥验签，
-  再核对清单里的 `profiles.json` SHA-256，按 `/tmp/sysinfo/board_name` 只选择
-  本机的 `squashfs` sysupgrade 镜像。`download` 与 `sysupgrade` 前的 `verify`
-  都会重新验证缓存签名、元数据、机型与落盘镜像 SHA-256；缺签名、错签名、
-  错机型、缺公钥/工具、镜像或元数据被改均拒绝更新，不回退到未签名路径。
+  每次 `check` 先下载 `sha256sums.txt.sig`、`sha256sums.txt`，按本机
+  `DISTRIB_TARGET` 选择已签名的目标元数据：主目标 `zte/zx279133` 用 `profiles.json`，
+  其余目标用 `profiles-<board>-<subtarget>.json`（如 `profiles-zx279131-generic.json`）。
+  先以内置公钥验签，再核对清单里该目标元数据的 SHA-256，按
+  `/tmp/sysinfo/board_name` 只选择本机的 `squashfs` sysupgrade 镜像。
+  `download` 与 `sysupgrade` 前的 `verify` 都会重新验证缓存签名、目标元数据、
+  机型与落盘镜像 SHA-256；缺签名、错签名、错目标、错机型、缺公钥/工具、
+  镜像或元数据被改均拒绝更新，不回退到未签名路径。
 
 宿主机下载发布附件后，在仓库根目录验证：
 
@@ -439,13 +459,13 @@ bash scripts/verify-release.sh /path/to/release-assets
 
 ### 固件内部版本号
 
-固件里显示的版本是 `ZWRT Weekly <YYYYMMDD> <短哈希>`，例如：
+固件里显示的版本是 `ZWRT v4.0 <YYYYMMDD> <短哈希>`（上游 next 主线为 ZWRT v4.0），例如：
 
 ```
-ZWRT Weekly 20261210 ad4ee5a
+ZWRT v4.0 20261221 44bd614
 ```
 
-- 日期同样是**北京时间**，与发布标签同一天，跨日时不会出现「标签 12-10、版本 12-09」
+- 日期同样是**北京时间**，与发布标签同一天，跨日时不会出现「标签 12-21、版本 12-20」
 - 短哈希取 `ZWRT_SHA_SHORT` 的前 7 位（git 标准的短哈希长度）
 - 取不到短哈希时 `gen-config.py` 直接报错退出，不会产出无标识的固件
 
@@ -453,12 +473,18 @@ ZWRT Weekly 20261210 ad4ee5a
 
 ```
 CONFIG_VERSION_DIST="ZWRT"
-CONFIG_VERSION_NUMBER="Weekly 20261210 ad4ee5a"
+CONFIG_VERSION_NUMBER="v4.0 20261221 44bd614"
 ```
 
 `include/version.mk` 的 `VERSION_SED_SCRIPT` 再把 `%D`/`%V` 替换进 base-files 的
 `/etc/openwrt_release`、`/etc/openwrt_version`、`/usr/lib/os-release` 与
-`/etc/banner`。因此**不需要改 ZWRT 源码或加补丁**。
+`/etc/banner`。因此**不需要改 ZWRT 源码或加补丁**。上游 next 的
+`include/version.mk` 默认仍回落到 `25.12-SNAPSHOT`，所以必须由本仓库显式配置版本号。
+
+设备端新版 `fwupdate` 同时解析 `v4.0 <日期> <哈希>` 与旧 `Weekly <日期> <哈希>`
+格式，镜像名兼容 `zwrt-v4.0-...` 与旧 `zwrt-weekly-...`。**旧 Weekly 固件内置的
+旧版 fwupdate 只认 Weekly 格式**，无法在线升级到 v4.0 发布；需要先用宿主机验签后
+一次性手动刷入带本改动的 v4.0 固件，之后的在线更新才走新格式。
 
 ### 为什么必须拆成两段
 
@@ -467,19 +493,19 @@ CONFIG_VERSION_NUMBER="Weekly 20261210 ad4ee5a"
 `"$(VERSION_DIST) $(VERSION_NUMBER)"`（见 `target/linux/zte/image/Makefile`），
 两段加空格合起来必须短于 32 字节。
 
-上游默认 `VERSION_DIST=ImmortalWrt`（12 字节）。如果 `VERSION_NUMBER` 再写
-`ZWRT Weekly <日期> <哈希>`，合起来就是 40 字节，打包 SR1010 镜像时直接
+上游默认 `VERSION_DIST=ImmortalWrt`（12 字节）。如果 `VERSION_NUMBER` 再带上
+`ZWRT` 前缀写成 `ZWRT v4.0 <日期> <哈希>`，合起来远超 32 字节，打包 SR1010 镜像时直接
 `value too long for 0x20-byte field`。更麻烦的是顶层 make 只打一句
 `ERROR: target/linux failed to build.`，真实原因被吞掉——这个坑踩了两次。
 
-拆成 `DIST=ZWRT` + `NUMBER=Weekly <日期> <7位哈希>` 后：
+拆成 `DIST=ZWRT` + `NUMBER=v4.0 <日期> <7位哈希>` 后：
 
 | 位置 | 内容 |
 | :--- | :--- |
-| 固件头（32 字节限制） | `ZWRT Weekly 20261210 ad4ee5a`（28 字节） |
-| `/etc/openwrt_version` | `r38363`（上游 `%C`） |
-| `DISTRIB_DESCRIPTION` | `ZWRT Weekly 20261210 ad4ee5a r38363` |
-| `/usr/lib/os-release` `PRETTY_NAME` | `ZWRT Weekly 20261210 ad4ee5a` |
+| 固件头（32 字节限制） | `ZWRT v4.0 20261221 44bd614`（26 字节） |
+| `/etc/openwrt_version` | 上游修订号（`%C`） |
+| `DISTRIB_DESCRIPTION` | `ZWRT v4.0 20261221 44bd614 <上游修订号>` |
+| `/usr/lib/os-release` `PRETTY_NAME` | `ZWRT v4.0 20261221 44bd614` |
 
 `DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，正好得到完整形式。
 
@@ -492,19 +518,19 @@ CONFIG_VERSION_NUMBER="Weekly 20261210 ad4ee5a"
 只是版本号不对。
 
 `validate-config.sh` 对 `IMAGEOPT`、`VERSIONOPT`、`VERSION_DIST`、
-`VERSION_NUMBER` 四项都做校验，并额外检查 `DIST + 空格 + NUMBER` 是否
-< 32 字节。
+`VERSION_NUMBER` 四项都做校验（版本号必须是 `v4.0 <YYYYMMDD> <短哈希>`），
+并额外检查 `DIST + 空格 + NUMBER` 是否 < 32 字节。
 
 设备上查看：
 
 ```sh
-cat /etc/openwrt_version          # r38363（上游修订号，%C）
+cat /etc/openwrt_version          # 上游修订号（%C）
 . /etc/openwrt_release; echo "$DISTRIB_RELEASE"
-# Weekly 20261210 ad4ee5a
+# v4.0 20261221 44bd614
 . /etc/openwrt_release; echo "$DISTRIB_DESCRIPTION"
-# ZWRT Weekly 20261210 ad4ee5a r38363
+# ZWRT v4.0 20261221 44bd614 <上游修订号>
 cat /usr/lib/os-release | grep PRETTY_NAME
-# PRETTY_NAME="ZWRT Weekly 20261210 ad4ee5a"
+# PRETTY_NAME="ZWRT v4.0 20261221 44bd614"
 ```
 
 `DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，所以后面会跟上上游的修订号 `%C`
@@ -513,24 +539,38 @@ cat /usr/lib/os-release | grep PRETTY_NAME
 
 ## 工作流结构
 
-三个 job 串行执行，各自独立超时：
+四个 job，prepare 只做一次性解析，build-sdk 与 build 按 target 矩阵并行，publish 汇总：
 
 | job | 超时 | 职责 |
 | :--- | ---: | :--- |
-| 构建 SDK 工具链 | 120 分钟 | 只编工具链与宿主机工具，把 `staging_dir` 打包进 Actions 缓存；命中缓存时直接复用 |
-| 构建镜像与软件包 | 350 分钟 | 检出、准备、配置、编译、打包、上传 artifact；解压 SDK 缓存并注入工具链 stamp，跳过工具链重编 |
-| 发布 Release 与产物分支 | 60 分钟 | 下载 artifact、展平、生成校验和、创建 Release，并推送固件与原始 `.apk` 到 `ci-artifact` 分支 |
+| prepare 解析提交与构建目标 | 默认 | 解析唯一的 ZWRT 提交 sha；检出源码扫描两个 target 的机型定义，`gen-config.py --matrix` 输出本次需要构建的 target 列表，并计算北京时间日期 |
+| build-sdk 构建 SDK 工具链（矩阵） | 120 分钟 | 每个 target 只编工具链与宿主机工具，把 `staging_dir` 打包进 Actions 缓存；命中缓存时直接复用 |
+| build 构建镜像与软件包（矩阵） | 350 分钟 | 每个 target 独立检出、准备、配置、编译、打包、上传 artifact；解压缓存并注入工具链 stamp，跳过工具链重编 |
+| publish 发布 Release 与产物分支 | 60 分钟 | 下载全部 target 的 artifact、展平并隔离同名元数据、生成校验和、签名、创建 Release，并推送固件与原始 `.apk` 到 `ci-artifact` 分支 |
 
-发布步骤合并在一个 job 里：两件事都要下载同一批 artifact、读同一份
+为什么按 target 矩阵：上游 next/v4.0 的 `zte/zx279133` 与 `zx279131/generic`
+是 OpenWrt Kconfig 里互斥的 TARGET（choice），同一份 `.config` 只能启用其中一个；
+并且两个 target 的内核 .config 不同，vermagic 与 kmod 包也不同，必须分别构建、
+分别打包、在 Release 与 `ci-artifact` 分支里按目标区分。`devices` 输入若只落在
+某个 target，矩阵只包含该 target；未知 slug 在 prepare 阶段直接报错。
+
+SDK 缓存的 key 为 `sdk-zwrt-v3-<目标ID>-...`，由 `toolchain/`、`tools/`、`include/`、
+该 target 定义、内核版本与头文件补丁、以及本仓库 `scripts/patches/` 的哈希决定，
+不随每周 ZWRT 提交失效；只有工具链、目标或补丁变化时才重建。build job 在签出源码后
+用同一算法重算 key 来恢复缓存；所有 job 通过 `needs.prepare.outputs.sha` 使用同一个
+ZWRT 提交，避免各 job 解析到不同 commit。矩阵设置 `fail-fast: false`，一个 target
+失败不取消另一个，便于同时看到两边结果；publish 要求 build 矩阵整体成功。
+
+每个 target 的 artifact 名为 `images-<目标ID>`、`packages-<目标ID>`、
+`log-build-<目标ID>`、`sdk-<目标ID>`。packages artifact 内用
+`<board>/<subtarget>/build-meta.env` 记录各自的内核版本、发布号与 vermagic，
+publish-branch 按目标读取后放到 `targets/<board>/<subtarget>/kmods/<三段名>/`。
+
+发布步骤合并在一个 job 里：两件事都要下载同一批 artifact、读同一批
 `build-meta.env`，拆开等于把相同的准备重复一遍，摘要也会各写一半。
 
-SDK 缓存的 key 只取 `toolchain/`、`tools/`、`include/`、目标定义、内核版本与
-头文件补丁、以及本仓库 `scripts/patches/` 的哈希，不随每周 ZWRT 提交失效；
-只有工具链或内核头文件来源变化时才重建。镜像 job 通过 `needs: build-sdk`
-沿用同一个 ZWRT 提交，避免两个 job 解析到不同 commit。
-
 源码包（`zwrt/dl`）**不进缓存**：完整构建后它接近 10 GiB，而公开仓库的
-Actions 缓存配额只有 10 GB，保存它会把约 190 MiB 的 SDK 缓存挤出去。
+Actions 缓存配额只有 10 GB，保存它会把 SDK 缓存挤出去。
 运行器在境外，每次直连下载约 1.2 GB 比维护这份缓存更划算。
 
 `build.sh` 用退出码区分三种结果，工作流据此决定是否继续：
@@ -538,7 +578,7 @@ Actions 缓存配额只有 10 GB，保存它会把约 190 MiB 的 SDK 缓存挤�
 | 码 | 含义 | 工作流行为 |
 | :---: | :--- | :--- |
 | 0 | 完全成功 | 继续发布 |
-| 1 | 关键产物缺失（无镜像或无内核包） | 构建失败 |
+| 1 | 关键产物缺失（无镜像或无内核包） | 该 target 构建失败 |
 | 2 | 部分包失败，但镜像与内核已产出 | 继续发布，标记 warning |
 
 区分 1 与 2 是有意的：feeds 里相当一批包在较新工具链上本就编不过，与 ZTE 光猫无关；
@@ -552,8 +592,8 @@ Actions 缓存配额只有 10 GB，保存它会把约 190 MiB 的 SDK 缓存挤�
 以下是最短路径，均在**仓库根目录**执行：
 
 ```bash
-# 1. 准备源码树（需要 AURORA_THEME_REPO / AURORA_CONFIG_REPO / LUCKY_REPO）
-git clone --depth 1 https://github.com/fxfall/ZWRT.git zwrt
+# 1. 准备源码树（上游 next；需要 AURORA_THEME_REPO / AURORA_CONFIG_REPO / LUCKY_REPO）
+git clone --depth 1 --branch next https://github.com/fxfall/ZWRT.git zwrt
 export AURORA_THEME_REPO=https://github.com/eamonxg/luci-theme-aurora.git
 export AURORA_CONFIG_REPO=https://github.com/eamonxg/luci-app-aurora-config.git
 export LUCKY_REPO=https://github.com/gdy666/luci-app-lucky.git
@@ -562,7 +602,8 @@ bash scripts/aurora-default-theme.sh zwrt
 bash scripts/apply-patches.sh zwrt
 bash scripts/install-firmware-signing-key.sh zwrt
 
-# 2. 生成配置（EXTRA_PACKAGES / DEVICES_INPUT / BUILD_ALL_* 可选）
+# 2. 生成配置（一次只能编一个 target；另一个 target 用独立源码树/输出目录）
+export ZWRT_TARGET=zte/zx279133        # 或 zx279131/generic
 export EXTRA_PACKAGES="luci-app-zte-iptv luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
 # 固件版本号要用的两个变量。CI 里由工作流自动提供；
 # 本地直跑必须自己给，否则 gen-config.py 会报错退出。
@@ -575,9 +616,9 @@ bash scripts/validate-config.sh zwrt
 bash scripts/download-sources.sh zwrt
 bash scripts/build.sh zwrt build.log
 
-# 4. 收集与打包
-bash scripts/collect-images.sh zwrt out/images
-bash scripts/pack-packages.sh zwrt dist
+# 4. 收集与打包（输出按目标分目录，保持与 CI artifact 相同的层级）
+bash scripts/collect-images.sh zwrt "out/images/$ZWRT_TARGET"
+bash scripts/pack-packages.sh zwrt "dist/$ZWRT_TARGET"
 ```
 
 ### 本地特有的开关
@@ -595,8 +636,8 @@ CI 用 GitHub 托管运行器，直连各上游正常；国内自建机需要这
 ## 说明
 
 - 仓库只包含流水线编排与构建脚本，**不包含** ZWRT 源码本身；构建时从上游检出。
-- 编译在 GitHub 托管的 `ubuntu-24.04` 运行器上完成；历史 14 机型全量构建实测约
-  1 小时 26 分，当前机型数已增至 15，耗时会相应增加。
+- 编译在 GitHub 托管的 `ubuntu-24.04` 运行器上完成；上游 next/v4.0 为两个 target、
+  共 31 款机型，工作流矩阵会分别构建，耗时与缓存命中情况需以实际运行为准。
 - 未在真机上验证过产物的可刷写性，使用前请自行确认机型与分区方案。
 
 ## 许可证

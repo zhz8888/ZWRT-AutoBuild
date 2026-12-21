@@ -7,6 +7,8 @@
 # 而 vermagic 是内核配置的 md5。分开构建会得到不同的 vermagic，
 # 导致软件包无法安装到镜像上。
 #
+# 环境变量 ZWRT_TARGET 指定本次构建的 target（默认 zte/zx279133）。
+#
 # 退出码语义（写入 GITHUB_OUTPUT 的 rc）：
 #   0  make world 完全成功
 #   1  关键产物缺失（无固件镜像或内核包），构建视为失败
@@ -24,6 +26,11 @@ set -uo pipefail
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 
 ROOT="$(cd "${1:?用法: build.sh <ZWRT 源码目录> <日志文件>}" && pwd)"
+ZWRT_TARGET="${ZWRT_TARGET:-zte/zx279133}"
+case "$ZWRT_TARGET" in
+  zte/zx279133|zx279131/generic) ;;
+  *) echo "::error::不支持的 ZWRT_TARGET: $ZWRT_TARGET"; exit 1 ;;
+esac
 
 # 日志路径必须固化成绝对路径。下面会 cd 进源码目录，若用相对路径，
 # 日志会落到 zwrt/ 里，而工作流的上传步骤按工作目录找 build.log，
@@ -45,7 +52,7 @@ set -e
 echo "make world 结束，退出码 $rc"
 
 # 判定产物是否可用：内核包与固件镜像是硬指标
-BIN="$ROOT/bin/targets/zte/zx279133"
+BIN="$ROOT/bin/targets/$ZWRT_TARGET"
 has_kernel=0
 has_image=0
 [ -d "$BIN/packages" ] && ls "$BIN/packages"/kernel-*.apk >/dev/null 2>&1 && has_kernel=1
@@ -54,6 +61,7 @@ if [ -d "$BIN" ] && [ -n "$(find "$BIN" -maxdepth 1 -type f \
   has_image=1
 fi
 
+echo "目标: $ZWRT_TARGET"
 echo "内核包: $([ "$has_kernel" -eq 1 ] && echo 有 || echo 无)"
 echo "固件镜像: $([ "$has_image" -eq 1 ] && echo 有 || echo 无)"
 

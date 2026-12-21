@@ -1,8 +1,9 @@
 从 DEVICE_PACKAGES 中移除 luci-theme-design，只保留 Bootstrap 与 Aurora。
 
-ZWRT 上游把 luci-theme-design 写死在两处 DEVICE_PACKAGES 里：
-  target/linux/zte/image/pon-onus.mk   ZTE_ONU_COMMON_PACKAGES
-  target/linux/zte/image/routers.mk    ZTE_SR1010_COMMON_PACKAGES
+ZWRT 上游 next 把 luci-theme-design 写死在三处 DEVICE_PACKAGES：
+  target/linux/zte/image/pon-onus.mk          ZTE_ONU_COMMON_PACKAGES
+  target/linux/zte/image/routers.mk           ZTE_SR1010_COMMON_PACKAGES
+  target/linux/zx279131/image/zx279131-onu.mk ZX279131_ONU_COMMON_PACKAGES
 因此只改 .config 的 CONFIG_PACKAGE_luci-theme-design=n 无效，
 defconfig 会因 DEVICE_PACKAGES 依赖再次把它拉回 =y。
 
@@ -15,10 +16,10 @@ Design 只是备用。实测它在 SR1010 的 squashfs 里占 0.28 MB，而 SR10
 98-sr1010-defaults 里提到它的注释同步改为 zz-99-zwrt-aurora。
 
 diff --git a/target/linux/zte/image/pon-onus.mk b/target/linux/zte/image/pon-onus.mk
-index def2a48..85ff478 100644
+index c1dd548..3c49acf 100644
 --- a/target/linux/zte/image/pon-onus.mk
 +++ b/target/linux/zte/image/pon-onus.mk
-@@ -30,7 +30,7 @@ ZTE_ONU_COMMON_PACKAGES := \
+@@ -34,7 +34,7 @@ ZTE_ONU_COMMON_PACKAGES := \
  	dnsmasq-full ip-full ip-bridge mdio-tools i2c-tools \
  	firewall4 nftables-json \
  	kmod-usb-ledtrig-usbport \
@@ -26,9 +27,9 @@ index def2a48..85ff478 100644
 +	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap \
  	luci-proto-ipv6 luci-proto-ppp ppp ppp-mod-pppoe \
  	odhcp6c odhcpd-ipv6only \
- 	dropbear uhttpd uhttpd-mod-ubus openssh-sftp-server \
+ 	dropbear uhttpd uhttpd-mod-ubus uhttpd-mod-ucode openssh-sftp-server \
 diff --git a/target/linux/zte/image/routers.mk b/target/linux/zte/image/routers.mk
-index 39ec062..4f6fde7 100644
+index 9d61e9b..27b921b 100644
 --- a/target/linux/zte/image/routers.mk
 +++ b/target/linux/zte/image/routers.mk
 @@ -10,7 +10,7 @@ ZTE_SR1010_COMMON_PACKAGES := \
@@ -39,9 +40,9 @@ index 39ec062..4f6fde7 100644
 +	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap \
  	luci-proto-ipv6 luci-proto-ppp ppp ppp-mod-pppoe \
  	odhcp6c odhcpd-ipv6only \
- 	uhttpd uhttpd-mod-ubus openssh-sftp-server \
+ 	uhttpd uhttpd-mod-ubus uhttpd-mod-ucode openssh-sftp-server \
 diff --git a/target/linux/zte/zx279133/base-files/etc/uci-defaults/98-sr1010-defaults b/target/linux/zte/zx279133/base-files/etc/uci-defaults/98-sr1010-defaults
-index 94f8ee5..dd0334a 100755
+index 94f8ee5..dd0334a 100644
 --- a/target/linux/zte/zx279133/base-files/etc/uci-defaults/98-sr1010-defaults
 +++ b/target/linux/zte/zx279133/base-files/etc/uci-defaults/98-sr1010-defaults
 @@ -7,7 +7,7 @@
@@ -72,3 +73,15 @@ index 908a267..0000000
 -uci -q set luci.main.zx279133_theme=design-v1
 -uci -q commit luci
 -exit 0
+diff --git a/target/linux/zx279131/image/zx279131-onu.mk b/target/linux/zx279131/image/zx279131-onu.mk
+index c5ae2af..3f566da 100644
+--- a/target/linux/zx279131/image/zx279131-onu.mk
++++ b/target/linux/zx279131/image/zx279131-onu.mk
+@@ -27,7 +27,6 @@ ZX279131_ONU_COMMON_PACKAGES := \
+ 	luci-app-package-manager \
+ 	luci-i18n-package-manager-zh-cn \
+ 	luci-theme-bootstrap \
+-	luci-theme-design \
+ 	luci-proto-ipv6 \
+ 	luci-proto-ppp \
+ 	ppp \
