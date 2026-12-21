@@ -765,7 +765,7 @@ jobs:
             echo "| Release 标签 | \`${{ steps.stamp.outputs.tag }}\` |"
             echo "| 产物分支 | \`${{ steps.stamp.outputs.branch }}\` |"
             echo "| ZWRT 提交 | \`${ZWRT_SHA:-unknown}\` |"
-            echo "| 构建目标 | \`$(find staging/packages -type f -name build-meta.env -printf '%h\n' 2>/dev/null | sed 's#staging/packages/##' | sort | tr '\n' ' ')\\` |"
+            echo "| 构建目标 | \`$(find staging/packages -type f -name build-meta.env -printf '%h\n' 2>/dev/null | sed 's#staging/packages/##' | sort | tr '\n' ' ')\` |"
             echo ""
             echo "**Release 附件**（$(find release-assets -maxdepth 1 -type f ! -name README.md 2>/dev/null | wc -l) 个）"
             echo ""

@@ -140,7 +140,7 @@ miss，不会保存新缓存。运行器在境外，每次直连下载约 1.2 GB
 │   └── prune-branches.sh                 # 清理历史 ci-artifact 分支
 ├── keys/
 │   └── firmware-signing.pub              # 固件发布验签公钥（仅公钥，私钥不入库）
-├── tests/                                # 发布签名与多目标产物的回归测试
+├── tests/                                # 离线回归：发布签名、多目标产物、IPTV 隔离、工作流摘要
 ├── docs/                                 # 使用、开发与维护文档，导航见 README.md
 ├── .gitattributes                        # 锁定 LF 换行
 ├── LICENSE
