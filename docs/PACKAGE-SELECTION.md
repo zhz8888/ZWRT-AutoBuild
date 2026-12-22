@@ -66,7 +66,7 @@
 不带 USB 的机型一个都不装。机型清单见同文件的 `USB_DEVICES`（当前 27 台，均为
 `zte/zx279133` 机型）。没有 USB 的：`cmdc_dcmg150`、`zte_f7005tv3`
 （DTS 注释 `usb=0`）、`zte_f7015tv3`（`no external USB ports`）以及
-`zx279131/generic` 的 `ruijie_t60g`。新增带 USB 的机型时须同步 `USB_DEVICES`，
+`zx279131/generic` 的 `ruijie_t60g`（当前暂时停建；恢复后仍不带 USB 专属包）。新增带 USB 的机型时须同步 `USB_DEVICES`，
 见 [支持机型](DEVICES.md)。
 
 > **同步提醒**：对照上游 `next` 固定提交 `53d6c1f` 的源码定义，新增的
@@ -133,16 +133,20 @@ ZTE 专用 IPTV 管理（二层桥接 / fw4 组播代理 / MSD Hub）由 `luci-a
 `IPTV_EXCLUDED_DEVICES` 的反集：当前仅 `zte_zxslc-sr1010`、`zte_zxslc-sr1010-max`、
 `zte_zxslc-sr7420` 三款无光口纯路由器排除，其余选中的光口机型追加
 `luci-app-zte-iptv` 与 `luci-i18n-zte-iptv-zh-cn`；`zte-iptv-msd`、`zte-iptv-omcproxy`
-由 `apk` 作为依赖从本地包仓库自动拉取。`zx279131/generic` 下的光猫机型（如
-`ruijie_t60g`）带光口，仍按光口机型安装。后续新增无光口纯路由器时必须同步
-`IPTV_EXCLUDED_DEVICES`。
+由 `apk` 作为依赖从本地包仓库自动拉取。`zx279131/generic` 下恢复构建后的光口机型仍按光口机型安装。该 target 的
+`ruijie_t60g` 目前因 NAND 可写空间不足暂时停建，不进入包列表；待其恢复构建后
+再按光口机型安装。后续新增无光口纯路由器时必须同步 `IPTV_EXCLUDED_DEVICES`。
 
 ### 固定 rootfs 槽位机型不装 lucky
 
 `lucky` 与 `luci-app-lucky` 只编成 `=m`（进包仓库但不进共用 rootfs），
 再由 `CONFIG_TARGET_DEVICE_PACKAGES_*` 决定装进哪些机型：除
-`zte_zxslc-sr1010`、`zte_zxslc-sr7420` 外的 30 台都装（含 zx279131 的
-`ruijie_t60g`，它只有 initramfs，不受固定槽位约束）。
+`zte_zxslc-sr1010`、`zte_zxslc-sr7420` 外的已选机型都装。
+
+`ruijie_t60g` 当前不在此名单内：上游已把它改成写入固定 `kernel0` 槽位的
+`sysupgrade.bin`，但 NAND 仍只开放原厂那 28 MiB 可写槽位，当前 rootfs 放不下。
+本仓库因此整机暂时停建（见 [支持机型](DEVICES.md)），不生成固件也不分配额外包；
+待上游放开其他可写分区并恢复构建后，再按届时的槽位大小与实测占用决定是否安装 lucky。
 
 原因：
 
@@ -155,7 +159,7 @@ ZTE 专用 IPTV 管理（二层桥接 / fw4 组播代理 / MSD Hub）由 `luci-a
   的根文件系统区为 `HEADER_OFS - FS_OFS = 0x33E0000`（51.875 MiB），
   与 SR1010 同类；按同样口径先排除 lucky 留足余量（未在 CI 中实测其占用）。
 
-其余机型（含 SR1010-Max）的 rootfs 落在 UBI 动态卷或只编 initramfs，
+其余已启用的机型（含 SR1010-Max）的 rootfs 落在 UBI 动态卷或只编 initramfs，
 不受这个固定槽位限制，lucky 照常安装。
 
 **为什么不能「全局 `=y` + 按机型 `-lucky`」**：`luci-app-lucky` 的

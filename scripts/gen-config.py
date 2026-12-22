@@ -30,8 +30,8 @@ kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置的 md5
 
 ZWRT v4.0 的 next 主线有两个互相独立的 target（Kconfig 的 target 是单选，
 同一个 .config 不能同时启用两个），因此每次只生成一个 target 的配置：
-  * zte/zx279133     ZX279133 / ZX279132 系（30 款）
-  * zx279131/generic ZX279131 系（当前 1 款 ruijie_t60g）
+  * zte/zx279133     ZX279133 / ZX279132 系（32 款）
+  * zx279131/generic ZX279131 系（上游当前 4 款；ruijie_t60g 暂时停建，只构建其余 3 款）
 工作流用 gen-config.py --matrix <源码目录> 得到需要构建的目标列表，再对每个
 目标分别调用本脚本（环境变量 ZWRT_TARGET）。
 """
@@ -50,6 +50,14 @@ DEFAULT_TARGET = TARGETS[0]
 # 固件版本里的版本号段（CONFIG_VERSION_NUMBER 的前缀）。上游 next 主线即
 # ZWRT v4.0；格式为 "v4.0 <YYYYMMDD> <7 位短哈希>"。
 RELEASE_VERSION = "v4.0"
+
+# 暂时停建的机型（不再进入构建矩阵与 .config）。
+# 键为上游 image/**/*.mk 中 TARGET_DEVICES 的 slug，值为停建原因与恢复条件。
+# ruijie_t60g：上游当前仍是原厂 NAND 分区，可写区域只有 28 MiB kernel0 固件槽位
+# 与 4 MiB persist 配置区，rootfs 放不下；待上游放开其他分区后删条目恢复。
+DISABLED_DEVICES = {
+    "ruijie_t60g": "NAND 可写固件槽位仅 28 MiB kernel0（另有 4 MiB persist 仅存配置），rootfs 超出可用空间；待上游放开其他分区后恢复构建",
+}
 
 # ---------------------------------------------------------------------------
 # 所有机型都装的 LuCI 中文语言包。
@@ -151,8 +159,8 @@ USB_DEVICES = [
 #   * luci-app-zte-iptv 的 LUCI_DEPENDS 依赖 zte-iptv-omcproxy 与 zte-iptv-msd，
 #     中文语言包则依赖 luci-app-zte-iptv，因此把整组都显式标为 =m。
 #
-# 新增无光口纯路由器时必须同步 IPTV_EXCLUDED_DEVICES；其余机型（含同样带
-# 光口的 zx279131/generic ruijie_t60g）默认按光口机型处理。
+# 新增无光口纯路由器时必须同步 IPTV_EXCLUDED_DEVICES；其余已选机型（含恢复后的
+# zx279131/generic 光口机型）默认按光口机型处理。ruijie_t60g 暂时停建，不进入包列表。
 # ---------------------------------------------------------------------------
 IPTV_LUCI_PACKAGES = [
     "luci-app-zte-iptv",
@@ -191,8 +199,11 @@ IPTV_EXCLUDED_DEVICES = [
 #   * zte_zxslc-sr7420 —— 上游 next 新增，sr7420-mkfw.py 的根文件系统区也是
 #     固定槽位（HEADER_OFS - FS_OFS = 51.875 MiB），与 SR1010 同类，先按
 #     同样口径排除，留足余量。
-#   其余机型（含 SR1010-Max）都走 sysupgrade-tar，rootfs 落在 UBI 卷
+#   其余已选机型（含 SR1010-Max）都走 sysupgrade-tar，rootfs 落在 UBI 卷
 #   （106 MiB 或更大），不受这个槽位限制。
+#   ruijie_t60g 当前被上游改为写固定 kernel0 槽位的 sysupgrade.bin，
+#   空间不足，已在 DISABLED_DEVICES 暂时停建，不在本名单与构建矩阵内；
+#   恢复时须按届时的槽位与实测占用重新评估 lucky。
 LUCKY_EXCLUDED_DEVICES = [
     "zte_zxslc-sr1010",
     "zte_zxslc-sr7420",
@@ -218,17 +229,33 @@ def _devices_in_image_dir(root: pathlib.Path, target: str) -> list[str]:
 
 
 def discover_devices(root: pathlib.Path, target: str | None = None) -> list[str]:
-    """收集机型 slug；target 为 None 时汇总所有目标。
+    """收集可构建的机型 slug；target 为 None 时汇总所有目标。
 
-    上游 next 有 zte/zx279133（30 款）和 zx279131/generic（1 款）两个 target。
+    上游 next 目前仍是 zte/zx279133 与 zx279131/generic 两个 target。
+    列在 DISABLED_DEVICES 中的机型会被过滤掉，不进入矩阵、配置与包列表。
     """
     targets = (target,) if target else TARGETS
     found: list[str] = []
     for t in targets:
         for dev in _devices_in_image_dir(root, t):
+            if dev in DISABLED_DEVICES:
+                continue
             if dev not in found:
                 found.append(dev)
     return found
+
+
+def _unknown_devices_message(slugs: list[str]) -> str:
+    """区分“暂时停建”和真正未知的 slug，避免把停建误报成拼写错误。"""
+    disabled = [d for d in slugs if d in DISABLED_DEVICES]
+    unknown = [d for d in slugs if d not in DISABLED_DEVICES]
+    parts: list[str] = []
+    if disabled:
+        parts.append("机型已暂时停建、不进入构建：" +
+                     "；".join(f"{d}（{DISABLED_DEVICES[d]}）" for d in disabled))
+    if unknown:
+        parts.append("未知的机型 slug：" + " ".join(unknown))
+    return "；".join(parts)
 
 
 def resolve_target_from_env() -> str | None:
@@ -242,13 +269,16 @@ def resolve_target_from_env() -> str | None:
 
 def build_matrix_entries(root: pathlib.Path, wanted: list[str]) -> list[dict[str, str]]:
     """给 GitHub Actions matrix 返回需要构建的 target 列表（按 DEVICES_INPUT 收窄）。"""
-    all_devices: dict[str, list[str]] = {t: _devices_in_image_dir(root, t) for t in TARGETS}
+    all_devices: dict[str, list[str]] = {t: discover_devices(root, t) for t in TARGETS}
     known = {d for ds in all_devices.values() for d in ds}
     unknown = [d for d in wanted if d not in known]
     if unknown:
-        raise ValueError("未知的机型 slug：" + " ".join(unknown))
+        raise ValueError(_unknown_devices_message(unknown))
     entries = []
     for t in TARGETS:
+        # 整个 target 只剩暂时停建的机型时（例如未来只剩 T60G），不再为它排队构建。
+        if not all_devices[t]:
+            continue
         if wanted and not (set(wanted) & set(all_devices[t])):
             continue
         board, subtarget = t.split("/", 1)
@@ -365,9 +395,13 @@ def main() -> int:
     version_dist, version_number = version
 
     all_found = discover_devices(root)
+    raw_found = _devices_in_image_dir(root, target)
+    disabled_here = [d for d in raw_found if d in DISABLED_DEVICES]
     found = discover_devices(root, target)
     if not found:
-        print(f"错误：在 target/linux/{target}/image 下没有找到任何机型", file=sys.stderr)
+        paused = "、".join(f"{d}（{DISABLED_DEVICES[d]}）" for d in disabled_here)
+        detail = f"；暂时停建：{paused}" if paused else ""
+        print(f"错误：在 target/linux/{target}/image 下没有找到任何可构建机型{detail}", file=sys.stderr)
         return 1
 
     # 手动输入只能收窄范围，不能引入仓库里不存在的机型，也不能跨 target：
@@ -375,7 +409,7 @@ def main() -> int:
     if wanted:
         unknown = [d for d in wanted if d not in all_found]
         if unknown:
-            print(f"错误：未知的机型 slug：{' '.join(unknown)}", file=sys.stderr)
+            print(f"错误：{_unknown_devices_message(unknown)}", file=sys.stderr)
             return 1
         other = [d for d in wanted if d not in found]
         if other:
@@ -394,9 +428,11 @@ def main() -> int:
         # 同一 target 内的设备共用同一个内核，保证 vermagic 一致；只有未指定
         # 机型子集时才默认启用全部 profile，否则 DEVICES_INPUT 会被
         # TARGET_ALL_PROFILES 的默认值反向覆盖，仍然构建全部机型。
+        # 有暂时停建机型的 target 不写 ALL_PROFILES，改由下方逐机型显式 =y/not set，
+        # 避免 Kconfig 的 default y if TARGET_ALL_PROFILES 把停建机型重新拉回来。
         "CONFIG_TARGET_MULTI_PROFILE=y",
     ]
-    if not wanted:
+    if not wanted and not disabled_here:
         lines.append("CONFIG_TARGET_ALL_PROFILES=y")
     lines += [
         # 每台设备使用独立 rootfs，各自只装自己的 DEVICE_PACKAGES
@@ -527,6 +563,9 @@ def main() -> int:
     # CONFIG_TARGET_DEVICE_PACKAGES_<board>_<subtarget>_DEVICE_<slug> 则依赖它。
     # 两个 target 使用同一规则，不能写成 CONFIG_TARGET_<board>_<subtarget>_DEVICE_<slug>
     # （那是 Kconfig 生成的非 multi-profile 旧符号，defconfig 不会选中实际 profile）。
+    # 暂时停建的机型即便仍被上游 TARGET_DEVICES 导出，也必须显式关闭；放到最后
+    # 紧挨着选中机型的 =y，方便核对 .config 里不会出现停建机型的启用开关。
+    lines += [f"# CONFIG_TARGET_DEVICE_{target_conf}_DEVICE_{d} is not set" for d in disabled_here]
     lines += [f"CONFIG_TARGET_DEVICE_{target_conf}_DEVICE_{d}=y" for d in devices]
 
     # 按机型追加包。这里写的是「附加包」字符串，include/image.mk 的
@@ -552,6 +591,8 @@ def main() -> int:
             % (target_conf, d, " ".join(pkgs))
         )
 
+    for d in disabled_here:
+        print(f"暂时停建机型 {d}: {DISABLED_DEVICES[d]}")
     skipped = [d for d in USB_DEVICES if d not in devices]
     if skipped:
         print("未选中、跳过 USB 专属包: %s" % " ".join(skipped))

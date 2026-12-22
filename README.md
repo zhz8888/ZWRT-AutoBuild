@@ -17,12 +17,13 @@ GitHub Actions 工作流每周自动运行一次，也可手动触发。它沿�
 - **双目标独立构建。** 矩阵中的独立作业分别构建并打包 `zte/zx279133` 与 `zx279131/generic`，两者互斥的 Kconfig 配置不能合并进同一份 `.config`。
 - **输入可追溯。** 构建前先将上游 `ref` 解析为完整 40 位提交哈希，供全部作业共用；外部仓库固定到工作流中的提交，上游提交记录在 Release 说明与 `BUILD-INFO.md` 中。
 - **克制的镜像，全量按需开启。** 固定追加的通用 LuCI 应用、仅光口机型安装的 IPTV 套件、仅 USB 机型的 CIFS/Samba 扩展与默认 Aurora 主题都按机型应用。需要全量用户态与内核模块仓库时，可通过手动参数开启。
+- **T60G 暂时停建。** 上游 `7de14a2c` 的 `ruijie_t60g` 虽已声明构建 `sysupgrade.bin`，但 NAND 仍是原厂分区：可写的只有 28 MiB `kernel0` 固件槽位与用于 `/etc` overlay 的 4 MiB `persist`，其余 OEM 分区只读，完整 rootfs 放不进 `kernel0`（扣除坏块预留后上限 27.5 MiB）；本仓库已在 `scripts/gen-config.py` 的 `DISABLED_DEVICES` 中暂时排除该机型，待上游放开其他可写分区后再恢复。
 - **软件源与更新签名。** apk 索引使用固定的 EC P-256 密钥签名，固件镜像、软件包压缩包与更新元数据由 Ed25519 发布清单保护。构建出的镜像中随附的新版 `fwupdate` 会强制验签；升级前提见[签名与验签](docs/SIGNING.md)。
 
 | 项目 | 当前配置 |
 | :--- | :--- |
 | 上游基线 | [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) `next`（ZWRT v4.0） |
-| 构建目标 | `zte/zx279133`（31 款）；`zx279131/generic`（1 款） |
+| 构建目标 | `zte/zx279133`（32 款）；`zx279131/generic`（当前可构建 3 款；`ruijie_t60g` 暂时停建） |
 | 运行环境 | GitHub 托管 `ubuntu-24.04` 运行器；本地构建使用 Linux 或 WSL |
 | 触发方式 | 每周定时（UTC 周一 18:00，即北京时间周二 02:00）或手动 `workflow_dispatch` |
 | 发布渠道 | GitHub Releases 与 `ci-artifact/<北京时间>` 分支 |
@@ -34,7 +35,7 @@ GitHub Actions 工作流每周自动运行一次，也可手动触发。它沿�
 | [`.github/workflows/zwrt-autobuild.yml`](.github/workflows/zwrt-autobuild.yml) | CI 触发、作业与流程编排；具体构建逻辑交由脚本执行 |
 | [`scripts/`](scripts/) | 构建、配置、打包、签名与发布脚本；上游补丁位于 `scripts/patches/` |
 | [`keys/`](keys/) | 仅保存固件验签公钥；私钥不入库 |
-| [`tests/`](tests/) | 离线回归测试：发布签名、多目标产物、IPTV 隔离与工作流摘要 |
+| [`tests/`](tests/) | 离线回归测试：发布签名、多目标产物、IPTV 隔离、工作流摘要与停建机型 |
 | [`docs/`](docs/README.md) | 详细指南与参考资料；从文档导航开始 |
 | [`LICENSE`](LICENSE) | 本仓库脚本的 MIT 许可证 |
 | [`README.md`](README.md) | 项目主说明文档 |

@@ -9,6 +9,10 @@
 
 下表对照上游 `next` 的固定提交 [`53d6c1f`](https://github.com/fxfall/ZWRT/commit/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a) 核对，共 **32 款**：`zte/zx279133` **31 款**、`zx279131/generic` **1 款**。行顺序沿用本仓库扫描清单；“定义位置”列第一行是 target，第二行是相对上游源码树的定义文件，并链接到该固定提交。
 
+> [!NOTE]
+> **暂时停建：`ruijie_t60g`（锐捷 T60G）。** 上游当前 `next` 已为该机型声明 `sysupgrade.bin`，但复核其 DTS 分区仍是原厂那套：可写区域只有 `kernel0` 的 28 MiB 固件槽位与尾部 4 MiB `persist`（只用于 initramfs 的 `/etc` JFFS2 overlay），其余 OEM 分区均只读；`kernel0` 扣除坏块预留后上限 27.5 MiB，当前 rootfs 放不下。本仓库已将该机型从构建矩阵暂时排除，不产出 `sysupgrade.bin` 或 `initramfs.itb`；待上游放开其他可写分区后，从 [`scripts/gen-config.py`](../scripts/gen-config.py) 的 `DISABLED_DEVICES` 移除条目即可恢复。
+
+
 ## 机型构建清单
 
 | 机型名称 | Profile 名称 | 芯片 / 内存 / 闪存参数 | 光口、网口与 USB 规格参数 | 定义位置 | 固件产物与刷机说明 |
@@ -44,7 +48,7 @@
 | **中兴 ZXHN G7615**<br>*(联通 `vid=57` / 电信 `vid=141`)* | `zte_g7615` | **ZX279132 (四核)**<br>512M / 256M SPI-NAND | 多制式 10G PON + 1× 2.5G (`RTL8221B`) + 3× 1G + 双 USB + **Wi-Fi 6** (`MT7916`) | `zte/zx279133`<br>[`zte/image/pon-onus.mk`](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/target/linux/zte/image/pon-onus.mk) | `sysupgrade.bin` + `initramfs.itb`<br>[TTL 与引导教程](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/docs/flashing/ttl-flash-g7615.md) |
 | **中兴 ZXSLC SR1010** | `zte_zxslc-sr1010` | ZX279133 (双核)<br>512M / 128M SPI-NAND | 5× 2.5G 网口 (`RTL8372N`) + USB | `zte/zx279133`<br>[`zte/image/routers.mk`](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/target/linux/zte/image/routers.mk) | `sysupgrade.bin` + `initramfs.itb`<br>[双分区直刷教程](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/docs/flashing/ttl-flash-sr1010.md) |
 | **中兴 ZXSLC SR1010 Max** | `zte_zxslc-sr1010-max` | ZX279133 (双核)<br>512M / 128M SPI-NAND | 5× 2.5G 网口 (`RTL8372N`) + USB | `zte/zx279133`<br>[`zte/image/routers.mk`](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/target/linux/zte/image/routers.mk) | `sysupgrade.bin` + `initramfs.itb`<br>[单槽扩容刷机教程](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/docs/flashing/ttl-flash-sr1010.md) |
-| **锐捷 Ruijie T60G** | `ruijie_t60g` | **ZX279131**<br>512M / 256M 并行 NAND | XG-PON (`GN28L95`) + 4× 1G（支持以太网 TC flower 硬件流卸载） | `zx279131/generic`<br>[`zx279131/image/boards/ruijie_t60g.mk`](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/target/linux/zx279131/image/boards/ruijie_t60g.mk) | **仅 `initramfs.itb`**<br>[TFTP 内存启动说明](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/docs/flashing/README.md) |
+| **锐捷 Ruijie T60G** | `ruijie_t60g` | **ZX279131**<br>512M / 256M 并行 NAND | XG-PON (`GN28L95`) + 4× 1G（支持以太网 TC flower 硬件流卸载） | `zx279131/generic`<br>[`zx279131/image/boards/ruijie_t60g.mk`](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/target/linux/zx279131/image/boards/ruijie_t60g.mk) | **暂时停建**（上游当前已改为构建 `sysupgrade.bin`，但可写固件槽位仍只有 28 MiB `kernel0`，另有 4 MiB `persist` 仅存配置；空间不足，待上游放开其他分区后恢复）<br>[上游 TFTP 说明](https://github.com/fxfall/ZWRT/blob/53d6c1f189fe8f1d1230b4a3650aea2653a9af3a/docs/flashing/README.md) |
 
 ### 数据来源与口径
 

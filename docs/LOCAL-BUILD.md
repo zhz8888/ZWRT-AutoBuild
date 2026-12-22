@@ -12,7 +12,7 @@
 
 ### 磁盘
 
-上游 next/v4.0 共两个 target、32 款机型（`zte/zx279133` 31 款、`zx279131/generic` 1 款），
+上游当前 next/v4.0 共两个 target、36 款机型（`zte/zx279133` 32 款、`zx279131/generic` 4 款）；其中 `ruijie_t60g` 暂时停建，本仓库实际构建其余 35 款（32 + 3），
 必须分别生成配置和构建。下面是 master 时代单 target 全量构建的历史占用，仅作磁盘规划参考：
 
 | 目录 | 用途 | 实测占用 |
@@ -310,7 +310,7 @@ bash scripts/verify-release.sh out/release-assets
 本地构建（以及 CI 对应矩阵 job）应满足：
 
 - 针对的 `ZWRT_TARGET` 配置生成/校验通过，`.config` 里只有该 target 的 TARGET/SUBTARGET
-  符号且实际启用的机型数与源码树扫描结果一致（`zte/zx279133` 31 款、`zx279131/generic` 1 款）。
+  符号且实际启用的机型数与源码树可构建扫描结果一致（`zte/zx279133` 32 款、`zx279131/generic` 3 款；`ruijie_t60g` 暂时停建不计入）。
 - `make world` 后对应输出目录 `bin/targets/<board>/<subtarget>/` 产出该 target 的镜像与
   `profiles.json`、`*.manifest`、`*.buildinfo`；无 sysupgrade 的仅内存版机型只有 `initramfs.itb` 属正常。
 - `zwrt-packages-<目标ID>-*.tar.gz` 与 `zwrt-kmods-<目标ID>-*.tar.gz` 均存在；原始包目录

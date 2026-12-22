@@ -20,6 +20,7 @@ TARGET_DEVICES += cmdc_hx5-fm1pro
 EOF
 cat > "$ROOT/target/linux/zx279131/image/test-device.mk" <<'EOF'
 TARGET_DEVICES += ruijie_t60g
+TARGET_DEVICES += zte_f4610u
 EOF
 
 EXTRAS="luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky"
@@ -95,11 +96,16 @@ assert set(extras) == excluded, extras.keys()
 for dev in excluded:
     assert not set(extras[dev]) & set(iptv), f"{dev} 不应带 IPTV: {extras[dev]}"
 
-# 3. zx279131/generic 的 ruijie_t60g 带光口，仍应成对安装。
+# 3. zx279131/generic：ruijie_t60g 暂时停建，不应进入配置或包列表；
+#    其余带光口机型仍应成对安装 IPTV 与 lucky。
 c = read("generic-full")
 assert_iptv_only_m(c, "generic-full")
+assert not any("DEVICE_ruijie_t60g" in l and not l.startswith("#") for l in c), "停建的 ruijie_t60g 不应有任何启用的 DEVICE 符号"
+assert not any(l.startswith("CONFIG_TARGET_ALL_PROFILES=") for l in c), "有停建机型的 target 不应全局启用 ALL_PROFILES"
 extras = per_device(c)
-assert set(lucidev) <= set(extras["ruijie_t60g"]), extras.get("ruijie_t60g")
+assert set(extras) == {"zte_f4610u"}, extras.keys()
+assert set(lucidev) <= set(extras["zte_f4610u"]), extras.get("zte_f4610u")
+assert "lucky" in extras["zte_f4610u"]
 
 # 4. 旧调用方仍把 luci-app-zte-iptv 写进 EXTRA_PACKAGES：也只能编译为 m，去重且不全局安装。
 c = read("legacy-extras")
