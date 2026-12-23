@@ -23,7 +23,12 @@
 
 需要在某次 CI 构建中额外产出全量用户态包或全量内核模块时，分别开启
 `build_packages`、`build_all_kmods`；两者默认关闭。全量编会拉入 feeds 里与光猫无关
-的大量软件包和模块，显著拖长构建并可能因工具链、依赖问题失败。
+的大量软件包和模块，显著拖长构建并可能因工具链、依赖问题失败。即使开启全量用户态包，
+`scripts/gen-config.py` 仍会显式关闭 `miniupnpd-iptables`、`libwebsockets-openssl`
+与 `MOSQUITTO_LWS`：前两者在 `CONFIG_ALL` 下会默认编成 `m`，后者在
+`mosquitto-ssl` 被选中时默认 `y`，会通过 `select` 拉回 `libwebsockets-openssl`。
+`miniupnpd-iptables`、`libwebsockets-openssl` 分别与镜像使用的 `miniupnpd-nftables`、
+`ttyd` 依赖的 `libwebsockets-full` 冲突，`validate-config.sh` 会拦截。
 
 ---
 
@@ -47,7 +52,9 @@
 `luci-app-ttyd` 依赖 `ttyd` 二进制（`LUCI_DEPENDS:=+luci-base +ttyd`），
 因此 `ttyd` 也列入 `GLOBAL_LUCI_APPS`。ttyd 依赖 `libwebsockets-full`，
 它与 `libwebsockets-openssl` 互斥；只有 `mosquitto` 的 `MOSQUITTO_LWS`
-会引入 openssl 变体且默认关闭，故不冲突，`validate-config.sh` 里有对应校验。
+会引入 openssl 变体，而它在 `mosquitto-ssl` 被选中时默认 `y`。默认配置不选
+`mosquitto-ssl`，全量模式由 `gen-config.py` 显式关闭，`validate-config.sh`
+里有对应校验。
 
 ---
 

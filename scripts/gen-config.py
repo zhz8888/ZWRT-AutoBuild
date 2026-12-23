@@ -85,9 +85,10 @@ GLOBAL_LUCI_I18N = [
 # 必须显式选 nftables 版，否则会选到 iptables 版并与 firewall4 冲突。
 #
 # ttyd 是 luci-app-ttyd 的依赖（LUCI_DEPENDS:=+luci-base +ttyd）。ttyd 自身
-# 依赖 libwebsockets-full，它与 libwebsockets-openssl 互斥；本仓库没有选中
-# 会引入 openssl 变体的包（只有 mosquitto 的 MOSQUITTO_LWS 会，默认关），
-# 因此不冲突。
+# 依赖 libwebsockets-full，它与 libwebsockets-openssl 互斥；mosquitto-ssl
+# 的 MOSQUITTO_LWS 实际是 default y，被选中时会通过 select 拉入 openssl
+# 变体。默认配置不选 mosquitto-ssl，全量模式（CONFIG_ALL）下由下方显式
+# 关闭 MOSQUITTO_LWS 与 libwebsockets-openssl，避免冲突。
 GLOBAL_LUCI_APPS = [
     "luci-app-diskman",
     "luci-app-ramfree",
@@ -478,9 +479,22 @@ def main() -> int:
         # 额外编出全量用户态软件包仓库。会拉入 feeds 里上千个包，
         # 其中不少与 ZTE 光猫无关且容易失败，仅在明确需要时开启。
         # 镜像与软件包共用这一份配置，vermagic 才一致。
+        #
+        # CONFIG_ALL 会把所有普通包默认设为 m，其中两个互斥变体必须显式关掉，
+        # 否则 validate-config.sh 会拦截，且会破坏镜像的 nftables / ttyd 体系：
+        #   * miniupnpd-iptables 与 miniupnpd-nftables 都 PROVIDES:=miniupnpd，
+        #     本仓库只用 firewall4 + miniupnpd-nftables；
+        #   * libwebsockets-openssl 与 ttyd 依赖的 libwebsockets-full 互斥，
+        #     而 mosquitto-ssl 的 MOSQUITTO_LWS（default y）会通过 select
+        #     把 openssl 变体重新拉回来。
+        # 显式 not set 在 Kconfig 里优先于 ALL 的 default m，三项保持 n 后
+        # 全量仓库不包含这些冲突变体。
         lines += [
             "CONFIG_ALL=y",
             "CONFIG_ALL_NONSHARED=y",
+            "# CONFIG_PACKAGE_miniupnpd-iptables is not set",
+            "# CONFIG_PACKAGE_libwebsockets-openssl is not set",
+            "# CONFIG_MOSQUITTO_LWS is not set",
         ]
 
     # 兜底：确保 CRC 模块被编成模块。
