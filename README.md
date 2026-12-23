@@ -35,7 +35,7 @@ GitHub Actions 工作流每周自动运行一次，也可手动触发。它沿�
 | [`.github/workflows/zwrt-autobuild.yml`](.github/workflows/zwrt-autobuild.yml) | CI 触发、作业与流程编排；具体构建逻辑交由脚本执行 |
 | [`scripts/`](scripts/) | 构建、配置、打包、签名与发布脚本；上游补丁位于 `scripts/patches/` |
 | [`keys/`](keys/) | 仅保存固件验签公钥；私钥不入库 |
-| [`tests/`](tests/) | 离线回归测试：发布签名、多目标产物、IPTV 隔离、全量包冲突、工作流摘要与停建机型 |
+| [`tests/`](tests/) | 离线回归测试：发布签名、多目标产物、IPTV 隔离、全量包冲突、工作流摘要、宿主 LLVM 登记与停建机型 |
 | [`docs/`](docs/README.md) | 详细指南与参考资料；从文档导航开始 |
 | [`LICENSE`](LICENSE) | 本仓库脚本的 MIT 许可证 |
 | [`README.md`](README.md) | 项目主说明文档 |

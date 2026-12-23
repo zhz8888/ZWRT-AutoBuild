@@ -136,6 +136,8 @@ jobs:
   # 先构建 SDK 的工具链与宿主机工具，把 staging_dir 缓存起来。
   # 镜像构建 job 会解压这份缓存并注入工具链 stamp，跳过工具链重编。
   # 缓存键只取工具链/宿主工具/目标与补丁的哈希，不随每次 ZWRT 提交失效。
+  # 全量软件包模式会选中 BPF 依赖包；宿主 LLVM 作为预编译 BPF 工具链，
+  # 避免在 SDK 作业里从源码编译 llvm-bpf（实测 60–86 分钟）。
   # -------------------------------------------------------------------------
   build-sdk:
     name: 构建 SDK 工具链 (${{ matrix.target }})
@@ -144,9 +146,13 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # 已改用宿主 LLVM 省去 llvm-bpf 源码编译；180 分钟是慢运行器上的安全余量。
+    timeout-minutes: 180
     env:
       ZWRT_TARGET: ${{ matrix.target }}
+      # 提交与构建日期统一取 prepare 的输出，不再在每个矩阵 job 重复解析。
+      ZWRT_SHA: ${{ needs.prepare.outputs.sha }}
+      ZWRT_SHA_SHORT: ${{ needs.prepare.outputs.short }}
     steps:
       - name: 检出本仓库
         uses: actions/checkout@v7
@@ -155,21 +161,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: 解析 ZWRT 提交
-        id: resolve
-        run: bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "${{ needs.prepare.outputs.sha }}"
-
-      # 固件版本里的构建日期。用北京时间，与发布标签、ci-artifact 分支名
-      # 保持同一时区，避免跨日时版本日期与标签日期对不上。
-      - name: 计算构建日期
-        id: builddate
-        run: echo "date=$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
-
       - name: 检出 ZWRT 源码
         uses: actions/checkout@v7
         with:
           repository: ${{ env.ZWRT_REPOSITORY }}
-          ref: ${{ steps.resolve.outputs.sha }}
+          ref: ${{ needs.prepare.outputs.sha }}
           path: zwrt
           fetch-depth: 1
           persist-credentials: false
@@ -211,6 +207,13 @@ jobs:
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/install-deps.sh
 
+      # 全量模式会选中 bridger/qosify/unetd 等 BPF 包。这里把 install-deps.sh
+      # 安装的宿主 LLVM 登记为预编译 BPF 工具链（llvm-bpf/.llvm-version + bin），
+      # Kconfig 自动选择 USE_LLVM_PREBUILT，tools/compile 不再编 llvm-bpf。
+      - name: 配置宿主 LLVM 作为 BPF 工具链
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: bash repo/scripts/setup-host-llvm.sh zwrt
+
       # 不恢复源码包缓存：make prepare 只需要工具链与宿主机工具的源码
       # （约 250 MB），而构建 job 曾保存的 zwrt/dl 接近 10 GiB，恢复它反而更慢。
       - name: 准备源码树（feeds 与 Aurora 主题）
@@ -233,8 +236,8 @@ jobs:
         env:
           BUILD_ALL_PACKAGES: ${{ github.event.inputs.build_packages == 'true' && '1' || '0' }}
           BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
-          # 固件版本里的日期，与发布标签同用北京时间
-          BUILD_DATE: ${{ steps.builddate.outputs.date }}
+          # 固件版本里的日期：沿用 prepare 用北京时间算好的值，避免各 job 跨日不一致
+          BUILD_DATE: ${{ needs.prepare.outputs.date }}
         run: |
           echo "全量用户态软件包: $([ "$BUILD_ALL_PACKAGES" = "1" ] && echo 开启 || echo 关闭)"
           echo "全量内核模块: $([ "$BUILD_ALL_KMODS" = "1" ] && echo 开启 || echo 关闭)"
@@ -251,12 +254,20 @@ jobs:
       #
       # 目标名是 <目录>/compile，不是 tools/stamp-compile —— 后者只是 Makefile
       # 里的变量名（$(curdir)/stamp-compile），传给 make 会报「build failed」。
-      - name: 编译工具链与宿主机工具
+      # 分成两个步骤：宿主机工具与交叉工具链各自耗时、失败点一目了然。
+      # 注意 GitHub Actions 的 timeout-minutes 约束的是整个 job，拆分步骤本身
+      # 不会重置计时；真正降低超时风险的是上面的宿主 LLVM 和 job 级 180 分钟余量。
+      - name: 编译宿主机工具
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
           cd zwrt
-          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" \
-            tools/compile toolchain/compile
+          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" tools/compile
+
+      - name: 编译交叉工具链
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          cd zwrt
+          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" toolchain/compile
 
       - name: 打包 SDK 工具链缓存
         if: steps.sdk-cache.outputs.cache-hit != 'true'
@@ -285,7 +296,7 @@ jobs:
             echo "| :--- | :--- |"
             echo "| 缓存键 | \`${{ steps.sdk-key.outputs.key }}\` |"
             echo "| 缓存命中 | \`${{ steps.sdk-cache.outputs.cache-hit == 'true' && '是（跳过编译）' || '否（本次编译）' }}\` |"
-            echo "| ZWRT 提交 | \`${{ steps.resolve.outputs.sha }}\` |"
+            echo "| ZWRT 提交 | \`${{ needs.prepare.outputs.sha }}\` |"
             echo ""
             if [ -f sdk-cache/sdk-staging.tar.gz ]; then
               echo "缓存包：\`$(du -h sdk-cache/sdk-staging.tar.gz | cut -f1)\`"
@@ -309,6 +320,10 @@ jobs:
     timeout-minutes: 350
     env:
       ZWRT_TARGET: ${{ matrix.target }}
+      ZWRT_SHA: ${{ needs.prepare.outputs.sha }}
+      ZWRT_SHA_SHORT: ${{ needs.prepare.outputs.short }}
+      # 与全局 ZWRT_REF 相同：若输入是分支名则记录分支名，若是提交哈希则记录哈希。
+      ZWRT_REF_RESOLVED: ${{ github.event.inputs.ref || 'next' }}
     steps:
       # 先检出本仓库，scripts/ 下的构建脚本都在这里；
       # 工作流默认不会自动检出触发它的仓库，缺了这一步所有脚本调用都会失败。
@@ -319,26 +334,12 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # 先把引用固化成提交哈希再检出：编译耗时数小时，若直接用分支名，
-      # 期间上游推送新提交会让产物与记录的哈希对不上。
-      - name: 解析 ZWRT 提交哈希
-        id: resolve
-        run: |
-          # 沿用 prepare job 解析出的提交，保证所有 job 与缓存使用同一份源码。
-          REF="${{ needs.prepare.outputs.sha }}"
-          bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "$REF"
-
-      # 固件版本里的构建日期，与 build-sdk job 同样按北京时间取。
-      - name: 计算构建日期
-        id: builddate
-        run: echo "date=$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
-
       - name: 检出 ZWRT 源码
         uses: actions/checkout@v7
         with:
           repository: ${{ env.ZWRT_REPOSITORY }}
-          # 用上一步解析出的哈希，而不是可能变动的分支名
-          ref: ${{ steps.resolve.outputs.sha }}
+          # prepare 已把引用固化成 40 位哈希，所有 job 使用同一个提交
+          ref: ${{ needs.prepare.outputs.sha }}
           path: zwrt
           fetch-depth: 1
           persist-credentials: false
@@ -403,6 +404,11 @@ jobs:
       - name: 安装宿主编译依赖
         run: bash repo/scripts/install-deps.sh
 
+      # 与 build-sdk 相同：全量模式用宿主 LLVM 作为预编译 BPF 工具链，
+      # 这里同样跳过 tools/llvm-bpf 的源码编译，并供后续 BPF 软件包编译使用。
+      - name: 配置宿主 LLVM 作为 BPF 工具链
+        run: bash repo/scripts/setup-host-llvm.sh zwrt
+
       # 只恢复、不保存。zwrt/dl 在完整构建后实测接近 10 GiB，而公开仓库的
       # Actions 缓存配额只有 10 GB —— 保存它会把 190 MiB 的 SDK 缓存挤出去，
       # 而 SDK 缓存才是真正省时间的那一份。
@@ -442,8 +448,8 @@ jobs:
           BUILD_ALL_PACKAGES: ${{ github.event.inputs.build_packages == 'true' && '1' || '0' }}
           # 内核模块默认只编固件需要的；全量编会拉入大量无关 kmod，拖长构建。
           BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
-          # 固件版本里的日期，与发布标签同用北京时间
-          BUILD_DATE: ${{ steps.builddate.outputs.date }}
+          # 固件版本里的日期：沿用 prepare 用北京时间算好的值
+          BUILD_DATE: ${{ needs.prepare.outputs.date }}
         run: |
           echo "全量用户态软件包: $([ "$BUILD_ALL_PACKAGES" = "1" ] && echo 开启 || echo 关闭)"
           echo "全量内核模块: $([ "$BUILD_ALL_KMODS" = "1" ] && echo 开启 || echo 关闭)"
@@ -530,8 +536,8 @@ jobs:
 
       - name: 打包软件包与内核模块仓库
         env:
-          # 与固件版本、发布标签同用构建 job 的北京时间日期
-          BUILD_DATE: ${{ steps.builddate.outputs.date }}
+          # 与固件版本保持一致，避免跨日时包文件名与镜像版本日期不同
+          BUILD_DATE: ${{ needs.prepare.outputs.date }}
         run: bash repo/scripts/pack-packages.sh zwrt dist/${{ matrix.target }}
 
       - name: 上传镜像产物

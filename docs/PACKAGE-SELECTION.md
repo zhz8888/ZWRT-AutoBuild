@@ -30,6 +30,11 @@
 `miniupnpd-iptables`、`libwebsockets-openssl` 分别与镜像使用的 `miniupnpd-nftables`、
 `ttyd` 依赖的 `libwebsockets-full` 冲突，`validate-config.sh` 会拦截。
 
+全量模式选中的 eBPF 相关包（`bridger`、`qosify`、`unetd` 的 VXLAN 支持等）会
+`select NEED_BPF_TOOLCHAIN`。CI 与本地流程都先用 `scripts/setup-host-llvm.sh` 将
+宿主 `clang`/`llvm` 登记为预编译 BPF 工具链，避免在 SDK 阶段从源码编译 `llvm-bpf`
+（实测 60–86 分钟）；`validate-config.sh` 会确认配置没有回落到 `USE_LLVM_BUILD`。
+
 ---
 
 ## 二、固定追加的 LuCI 包

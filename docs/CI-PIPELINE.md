@@ -35,6 +35,14 @@
 既拖长构建，也会因工具链版本、缺依赖等原因大批失败。包级细节见
 [软件包选择与镜像定制](PACKAGE-SELECTION.md)。
 
+全量模式还会选中 `bridger`、`qosify`、`unetd`（VXLAN）等依赖 eBPF 的包，它们会
+`select NEED_BPF_TOOLCHAIN`。上游默认在 `tools/compile` 里从源码编译 `llvm-bpf`，
+实测单个 target 就要 60–86 分钟，是 SDK 作业超时的根因。工作流在 SDK 与镜像作业
+里都调用 [`scripts/setup-host-llvm.sh`](../scripts/setup-host-llvm.sh)，把
+`install-deps.sh` 安装的宿主 LLVM 登记为预编译 BPF 工具链（`llvm-bpf/.llvm-version`
+与 `bin` 链接），让 Kconfig 走 `BPF_TOOLCHAIN_PREBUILT`，不改变软件包选择，也无需
+打开 `DEVEL`。`validate-config.sh` 会拦截回落到 `CONFIG_USE_LLVM_BUILD` 的配置。
+
 ---
 
 ## 二、提交固化
@@ -63,9 +71,16 @@
 | job | 超时 | 职责 |
 | :--- | ---: | :--- |
 | prepare 解析提交与构建目标 | 默认 | 解析唯一的 ZWRT 提交 sha；检出源码扫描两个 target 的机型定义，`gen-config.py --matrix` 输出本次需要构建的 target 列表，并计算北京时间日期 |
-| build-sdk 构建 SDK 工具链（矩阵） | 120 分钟 | 每个 target 只编工具链与宿主机工具，把 `staging_dir` 打包进 Actions 缓存；命中缓存时直接复用 |
-| build 构建镜像与软件包（矩阵） | 350 分钟 | 每个 target 独立检出、准备、配置、编译、打包、上传 artifact；解压缓存并注入工具链 stamp，跳过工具链重编 |
+| build-sdk 构建 SDK 工具链（矩阵） | 180 分钟 | 每个 target 分两步编宿主机工具与交叉工具链，把 `staging_dir` 打包进 Actions 缓存；命中缓存时直接复用。宿主 LLVM 作为预编译 BPF 工具链，不编 `llvm-bpf` |
+| build 构建镜像与软件包（矩阵） | 350 分钟 | 每个 target 独立检出、准备、配置、编译、打包、上传 artifact；解压缓存并注入工具链 stamp，跳过工具链重编；BPF 软件包用宿主 LLVM 编译 |
 | publish 发布 Release 与产物分支 | 60 分钟 | 下载全部 target 的 artifact、展平并隔离同名元数据、生成校验和、签名、创建 Release，并推送固件与原始 `.apk` 到 `ci-artifact` 分支 |
+
+`timeout-minutes` 是 GitHub Actions 的 job 级上限，拆分步骤本身不会重置计时。
+为避免单点超时：一是去掉全量模式下的 `llvm-bpf` 源码编译（约 60–86 分钟）；
+二是把 SDK 的宿主机工具与交叉工具链拆成两个步骤，各自耗时与失败点在日志里一目了然；
+三是 SDK job 留出 180 分钟余量，并移除矩阵 job 内重复的提交解析与日期计算，统一使用
+`prepare` 的输出。镜像与软件包仍必须在同一个 `make world` 里产出（vermagic 约束），
+所以 build job 保持单次编译和 350 分钟上限。
 
 为什么按 target 矩阵：上游 next/v4.0 的 `zte/zx279133` 与 `zx279131/generic`
 是 OpenWrt Kconfig 里互斥的 TARGET（choice），同一份 `.config` 只能启用其中一个；
@@ -118,6 +133,7 @@ miss，不会保存新缓存。运行器在境外，每次直连下载约 1.2 GB
 ├── scripts/                              # 构建逻辑，可脱离 CI 单独运行
 │   ├── free-disk.sh                      # 释放运行器磁盘空间
 │   ├── install-deps.sh                   # 安装宿主编译依赖
+│   ├── setup-host-llvm.sh                # 把宿主 clang/LLVM 登记为预编译 BPF 工具链
 │   ├── resolve-commit.sh                 # 把 ZWRT 引用固化为提交哈希
 │   ├── prepare-tree.sh                   # 克隆外部软件包仓库、更新安装 feeds
 │   ├── aurora-default-theme.sh           # 把 Aurora 设为默认 LuCI 主题
@@ -140,7 +156,7 @@ miss，不会保存新缓存。运行器在境外，每次直连下载约 1.2 GB
 │   └── prune-branches.sh                 # 清理历史 ci-artifact 分支
 ├── keys/
 │   └── firmware-signing.pub              # 固件发布验签公钥（仅公钥，私钥不入库）
-├── tests/                                # 离线回归：发布签名、多目标产物、IPTV 隔离、全量包冲突、工作流摘要、停建机型
+├── tests/                                # 离线回归：发布签名、多目标产物、IPTV 隔离、全量包冲突、工作流摘要、宿主 LLVM 登记、停建机型
 ├── docs/                                 # 使用、开发与维护文档，导航见 README.md
 ├── .gitattributes                        # 锁定 LF 换行
 ├── LICENSE

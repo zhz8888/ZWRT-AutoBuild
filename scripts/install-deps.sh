@@ -3,12 +3,15 @@
 set -euo pipefail
 
 sudo apt-get update -qq
+# 全量软件包模式会选中依赖 BPF 的包；setup-host-llvm.sh 使用宿主 clang/llvm
+# 作为预编译 BPF 工具链，避免 SDK 作业从源码编译 llvm-bpf（约 60–90 分钟）。
 sudo apt-get install -y --no-install-recommends \
   autoconf automake autopoint bc binutils bison bzip2 build-essential \
-  cmake cpio curl device-tree-compiler diffstat file flex gawk \
+  clang cmake cpio curl device-tree-compiler diffstat file flex gawk \
   gettext gperf git help2man intltool libelf-dev libglib2.0-dev \
   libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev \
   libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev libz-dev \
+  llvm \
   lz4 ninja-build patch pkgconf python3 python3-docutils python3-ply \
   python3-pyelftools rsync scons squashfs-tools subversion swig texinfo \
   unzip upx-ucl wget xmlto xz-utils zlib1g-dev zstd

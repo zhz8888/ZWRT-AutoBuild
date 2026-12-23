@@ -31,8 +31,8 @@ sudo bash scripts/install-deps.sh
 ```
 
 该脚本安装 `device-tree-compiler`、`libncurses-dev`、`python3-pyelftools`、
-`squashfs-tools`、`upx-ucl` 等。缺任何一项都会在工具链阶段才报错，
-提前装好能省一轮排查。
+`squashfs-tools`、`upx-ucl` 等，以及全量模式构建 BPF 工具链所需的宿主
+`clang`、`llvm`。缺任何一项都会在工具链阶段才报错，提前装好能省一轮排查。
 
 ### 网络
 
@@ -66,6 +66,7 @@ export LUCKY_REPO=https://github.com/gdy666/luci-app-lucky.git
 bash scripts/prepare-tree.sh zwrt
 bash scripts/aurora-default-theme.sh zwrt
 bash scripts/apply-patches.sh zwrt
+bash scripts/setup-host-llvm.sh zwrt
 bash scripts/install-firmware-signing-key.sh zwrt
 
 # 2. 生成配置（一次只能编一个 target；另一个 target 用独立源码树/输出目录）
@@ -140,6 +141,7 @@ uci-defaults 按文件名字母序执行，`zz-` 前缀保证它排在最后，�
 ```bash
 bash scripts/apply-patches.sh zwrt
 bash scripts/install-firmware-signing-key.sh zwrt
+bash scripts/setup-host-llvm.sh zwrt
 ```
 
 上游 next（v4.0）已修复 master 时代内核 7.3 的 kmod FILES/DEPENDS 缺陷和
@@ -159,6 +161,14 @@ distfeeds target 源问题，对应的四个旧补丁已删除。`scripts/patche
   公钥内容单独存放，轮换时只需替换 `keys/firmware-signing.pub`，不必重写补丁。
 
 补丁脚本是幂等的：已应用则跳过，上游改动导致冲突则明确报错而非静默跳过。
+
+同一代码块中的 `setup-host-llvm.sh` 会把宿主机上的 `clang`、`llc`、`opt`、`llvm-dis`、
+`llvm-strip` 登记为源码树的预编译 BPF 工具链：生成 `llvm-bpf/.llvm-version`，并把
+`llvm-bpf/bin` 链接到宿主 LLVM 的 bin 目录，Kconfig 因而选择 `USE_LLVM_PREBUILT`。
+**全量模式（`BUILD_ALL_PACKAGES=1`）必须执行这一步**：`CONFIG_ALL` 会选中依赖 eBPF
+的包并触发 `NEED_BPF_TOOLCHAIN`，未登记时上游默认从源码编译一整份 `llvm-bpf`
+（实测 60–86 分钟，也是之前 SDK 作业超时的根因）。登记对默认模式无副作用，
+`validate-config.sh` 会拦截回落到 `CONFIG_USE_LLVM_BUILD` 的配置。
 
 ### 5. 生成配置
 
@@ -209,11 +219,12 @@ bash scripts/validate-config.sh zwrt
 该脚本做以下校验与整理：
 
 1. `make defconfig` 展开完整配置
-2. 确认 `EXTRA_PACKAGES` 没被依赖裁剪、IPTV 四包均为 `=m` 且只追加到光口机型，确认 `luci-theme-design` 确实缺席；按 `ZWRT_TARGET` 统计实际启用的机型符号
-3. 确认 `usign` 被选中且 `fwupdate` 的内嵌公钥已经铺设
-4. 确认防火墙只有 `firewall4`（`firewall` 与 `firewall4` 都
+2. 确认没有回落到从源码编译 `llvm-bpf`（`CONFIG_USE_LLVM_BUILD`），且预编译 BPF 工具链可执行
+3. 确认 `EXTRA_PACKAGES` 没被依赖裁剪、IPTV 四包均为 `=m` 且只追加到光口机型，确认 `luci-theme-design` 确实缺席；按 `ZWRT_TARGET` 统计实际启用的机型符号
+4. 确认 `usign` 被选中且 `fwupdate` 的内嵌公钥已经铺设
+5. 确认防火墙只有 `firewall4`（`firewall` 与 `firewall4` 都
    `PROVIDES:=uci-firewall`，同时存在会让镜像打包报冲突）
-5. 清理 defconfig 展开出的孤立子选项，再跑一次 defconfig 确认不回弹
+6. 清理 defconfig 展开出的孤立子选项，再跑一次 defconfig 确认不回弹
 
 `ZWRT_DEVICES` 在 CI 里由 `gen-config.py` 写入 `$GITHUB_ENV`；本地不设时
 脚本会退化为只报告实际启用的机型数，不会失败。

@@ -34,6 +34,22 @@ make defconfig
 
 rc=0
 
+# 全量软件包会拉起 BPF 依赖；上游默认会从源码编译一整份 llvm-bpf，
+# 实测 60–86 分钟，足以把 build-sdk 作业推过超时线。必须由
+# scripts/setup-host-llvm.sh 登记宿主机 LLVM，走预编译 BPF 工具链。
+if grep -q '^CONFIG_USE_LLVM_BUILD=y$' .config; then
+  echo "::error::CONFIG_USE_LLVM_BUILD=y 会从源码编译 llvm-bpf；请先运行 scripts/setup-host-llvm.sh 登记宿主机 LLVM"
+  rc=1
+fi
+if grep -q '^CONFIG_USE_LLVM_PREBUILT=y$' .config; then
+  for tool in clang llc opt llvm-dis llvm-strip; do
+    if [ ! -x "$ROOT/llvm-bpf/bin/$tool" ]; then
+      echo "::error::CONFIG_USE_LLVM_PREBUILT=y 但 llvm-bpf/bin/$tool 不可用；请先运行 scripts/setup-host-llvm.sh"
+      rc=1
+    fi
+  done
+fi
+
 # 逐个确认额外软件包仍然被选中。
 # EXTRA_PACKAGES 在 CI 里由工作流 env 提供；本地直跑时可能没设，
 # 用 :- 兜底避免 set -u 中断。空值时只校验 Bootstrap 主题。
