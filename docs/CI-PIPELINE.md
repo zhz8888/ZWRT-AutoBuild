@@ -1,5 +1,7 @@
 # CI 流水线
 
+本项目的固件和软件包构建已迁移至本地搭建的 Gitea Actions，以加快构建速度并减少公共资源占用。
+
 自动化构建由 [`.gitea/workflows/zwrt-autobuild.yml`](../.gitea/workflows/zwrt-autobuild.yml) 编排，
 具体构建逻辑放在 [`scripts/`](../scripts) 中，可脱离 Gitea Actions 在本地运行。
 

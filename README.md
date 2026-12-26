@@ -12,6 +12,8 @@
 
 ZWRT AutoBuild 只包含流水线编排与构建脚本，不包含 ZWRT 源码本身；源码在构建时从上游检出。
 
+本项目的固件和软件包构建已迁移至本地搭建的 Gitea Actions，以加快构建速度并减少公共资源占用。
+
 Gitea Actions 工作流每周自动运行一次，也可手动触发。它沿用上游 `next`（ZWRT v4.0）的构建体系，按 target 矩阵分别构建 `zte/zx279133` 与 `zx279131/generic` 两个目标的固件，并将镜像、用户态软件包仓库与配套的内核模块仓库一起发布。默认只编译镜像所需的软件包与内核模块；全量仓库构建需手动开启。
 
 - **双目标独立构建。** 矩阵中的独立作业分别构建并打包 `zte/zx279133` 与 `zx279131/generic`，两者互斥的 Kconfig 配置不能合并进同一份 `.config`。
@@ -24,7 +26,7 @@ Gitea Actions 工作流每周自动运行一次，也可手动触发。它沿用
 | :--- | :--- |
 | 上游基线 | [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) `next`（ZWRT v4.0） |
 | 构建目标 | `zte/zx279133`（32 款）；`zx279131/generic`（当前可构建 3 款；`ruijie_t60g` 暂时停建） |
-| 运行环境 | Gitea Actions；本地构建使用 Linux 或 WSL |
+| 运行环境 | 本地搭建的 Gitea Actions；脚本也可在 Linux 或 WSL 中手动运行 |
 | 触发方式 | 每周定时（UTC 周一 18:00，即北京时间周二 02:00）或手动 `workflow_dispatch` |
 | 发布渠道 | Gitea Releases 与 `ci-artifact/<北京时间>` 分支 |
 
