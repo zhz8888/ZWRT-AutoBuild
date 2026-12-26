@@ -1,7 +1,7 @@
 # ZWRT AutoBuild
 
 [![CI status](http://100.113.42.54:3088/zhz8888/ZWRT-AutoBuild/actions/workflows/zwrt-autobuild.yml/badge.svg?branch=main)](http://100.113.42.54:3088/zhz8888/ZWRT-AutoBuild/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 
 为 ZTE ZX279133 与 ZX279131 平台上的 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 固件提供自动化构建与发布流水线。
 
@@ -37,7 +37,7 @@ Gitea Actions 工作流每周自动运行一次，也可手动触发。它沿用
 | [`keys/`](keys/) | 仅保存固件验签公钥；私钥不入库 |
 | [`tests/`](tests/) | 离线回归测试：Gitea 发布与清理、发布签名、多目标产物、IPTV 隔离、全量包冲突、工作流摘要、宿主 LLVM 登记与停建机型 |
 | [`docs/`](docs/README.md) | 详细指南与参考资料；从文档导航开始 |
-| [`LICENSE`](LICENSE) | 本仓库脚本的 MIT 许可证 |
+| [`LICENSE`](LICENSE) | 本仓库脚本的 MIT + No Capture License（MITNC-1.1） |
 | [`README.md`](README.md) | 项目主说明文档 |
 
 ## 快速开始
@@ -81,6 +81,6 @@ bash scripts/verify-release.sh /path/to/release-assets
 
 ## 许可证
 
-本仓库自身的流水线编排与构建脚本采用 [MIT 许可证](LICENSE)，Copyright (c) 2026 zhz8888。
+本仓库自身的流水线编排与构建脚本采用 [MIT + No Capture License（MITNC-1.1）](LICENSE) 发布，Copyright (c) 2026 zhz8888。该许可证属于源码可用许可证，并非 OSI 认可的开源许可证；MITNC 的 NC 指 No Capture，并非 NonCommercial（非商业使用），商业使用、修改与再分发对非排除方仍然开放，具体条款以 [LICENSE](LICENSE) 为准。
 
-构建产物来自 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，其内容遵循该项目及其上游（OpenWrt、ImmortalWrt 及各软件包）各自的许可证，不在本仓库 MIT 许可的覆盖范围内。
+构建产物来自 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，其内容遵循该项目及其上游（OpenWrt、ImmortalWrt 及各软件包）各自的许可证，不在本仓库 MITNC-1.1 许可的覆盖范围内。
