@@ -44,8 +44,8 @@ trap 'rm -rf "$WORK"' EXIT
 # 分支只承载产物，用独立仓库历史，避免污染 main 的提交记录
 cd "$WORK"
 git init -q -b "$BRANCH"
-git config user.name  "github-actions[bot]"
-git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+git config user.name  "ZWRT CI"
+git config user.email "zwrt-ci@noreply.localhost"
 
 TARGETS=()
 for meta in "${META_FILES[@]}"; do
@@ -97,7 +97,7 @@ find . -path ./.git -prune -o -type f ! -name sha256sums.txt -print0 \
   echo "- 目标架构：\`aarch64_cortex-a53\`"
   echo "- 生成时间：$(TZ=Asia/Shanghai date +%Y-%m-%dT%H:%M:%S%z)"
   echo "- ZWRT 提交：\`${ZWRT_SHA:-unknown}\`"
-  echo "- 触发的提交：${GITHUB_SHA:-unknown}"
+  echo "- 触发的提交：${GITHUB_SHA:-${GITEA_SHA:-unknown}}"
   echo ""
   echo "## 目录布局"
   echo ""
@@ -116,8 +116,38 @@ find . -path ./.git -prune -o -type f ! -name sha256sums.txt -print0 \
 git add -A
 git commit -q -m "ci: $BRANCH"
 
-# CI 用带临时令牌的 GitHub 地址；回归测试可用 ZWRT_PUSH_URL 指向本地裸仓库。
-PUSH_URL="${ZWRT_PUSH_URL:-https://x-access-token:${GH_TOKEN}@github.com/$REPO.git}"
+# 默认推送到当前 Gitea 实例的同名仓库；回归测试可用 ZWRT_PUSH_URL 指向本地裸仓库。
+if [ -n "${ZWRT_PUSH_URL:-}" ]; then
+  PUSH_URL="$ZWRT_PUSH_URL"
+else
+  SERVER="${GITEA_SERVER_URL:-${GITHUB_SERVER_URL:-}}"
+  SERVER="${SERVER%/}"
+  if [ -z "$SERVER" ]; then
+    echo "::error::未设置 GITEA_SERVER_URL 或 GITHUB_SERVER_URL，无法定位 Gitea 实例" >&2
+    exit 1
+  fi
+  if [ -z "${GITEA_TOKEN:-}" ]; then
+    echo "::error::未设置 GITEA_TOKEN，无法推送产物分支" >&2
+    exit 1
+  fi
+  PUSH_URL="${SERVER}/${REPO}.git"
+
+  # git 通过 GIT_ASKPASS 取用户名与令牌，令牌不会进入推送 URL、命令行参数、
+  # 仓库配置或日志。脚本位于本次临时目录，随 EXIT trap 一并删除。
+  ASKPASS="$WORK/git-askpass.sh"
+  cat > "$ASKPASS" <<'EOF'
+#!/bin/sh
+case "$1" in
+  *Username*) printf '%s\n' "${ZWRT_GIT_USER:-git}" ;;
+  *Password*) printf '%s\n' "${GITEA_TOKEN:-}" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod 700 "$ASKPASS"
+  export ZWRT_GIT_USER="${REPO%%/*}"
+  export GIT_ASKPASS="$ASKPASS"
+  export GIT_TERMINAL_PROMPT=0
+fi
 git push --force "$PUSH_URL" "$BRANCH"
 
 echo "已推送分支 $BRANCH 到 $REPO"

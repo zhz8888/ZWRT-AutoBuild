@@ -1,6 +1,6 @@
 # ZWRT AutoBuild
 
-[![CI status](https://github.com/zhz8888/ZWRT-AutoBuild/actions/workflows/zwrt-autobuild.yml/badge.svg?branch=main)](https://github.com/zhz8888/ZWRT-AutoBuild/actions/workflows/zwrt-autobuild.yml)
+[![CI status](http://100.113.42.54:3088/zhz8888/ZWRT-AutoBuild/actions/workflows/zwrt-autobuild.yml/badge.svg?branch=main)](http://100.113.42.54:3088/zhz8888/ZWRT-AutoBuild/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 为 ZTE ZX279133 与 ZX279131 平台上的 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 固件提供自动化构建与发布流水线。
@@ -12,7 +12,7 @@
 
 ZWRT AutoBuild 只包含流水线编排与构建脚本，不包含 ZWRT 源码本身；源码在构建时从上游检出。
 
-GitHub Actions 工作流每周自动运行一次，也可手动触发。它沿用上游 `next`（ZWRT v4.0）的构建体系，按 target 矩阵分别构建 `zte/zx279133` 与 `zx279131/generic` 两个目标的固件，并将镜像、用户态软件包仓库与配套的内核模块仓库一起发布。默认只编译镜像所需的软件包与内核模块；全量仓库构建需手动开启。
+Gitea Actions 工作流每周自动运行一次，也可手动触发。它沿用上游 `next`（ZWRT v4.0）的构建体系，按 target 矩阵分别构建 `zte/zx279133` 与 `zx279131/generic` 两个目标的固件，并将镜像、用户态软件包仓库与配套的内核模块仓库一起发布。默认只编译镜像所需的软件包与内核模块；全量仓库构建需手动开启。
 
 - **双目标独立构建。** 矩阵中的独立作业分别构建并打包 `zte/zx279133` 与 `zx279131/generic`，两者互斥的 Kconfig 配置不能合并进同一份 `.config`。
 - **输入可追溯。** 构建前先将上游 `ref` 解析为完整 40 位提交哈希，供全部作业共用；外部仓库固定到工作流中的提交，上游提交记录在 Release 说明与 `BUILD-INFO.md` 中。
@@ -24,18 +24,18 @@ GitHub Actions 工作流每周自动运行一次，也可手动触发。它沿�
 | :--- | :--- |
 | 上游基线 | [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) `next`（ZWRT v4.0） |
 | 构建目标 | `zte/zx279133`（32 款）；`zx279131/generic`（当前可构建 3 款；`ruijie_t60g` 暂时停建） |
-| 运行环境 | GitHub 托管 `ubuntu-24.04` 运行器；本地构建使用 Linux 或 WSL |
+| 运行环境 | Gitea Actions；本地构建使用 Linux 或 WSL |
 | 触发方式 | 每周定时（UTC 周一 18:00，即北京时间周二 02:00）或手动 `workflow_dispatch` |
-| 发布渠道 | GitHub Releases 与 `ci-artifact/<北京时间>` 分支 |
+| 发布渠道 | Gitea Releases 与 `ci-artifact/<北京时间>` 分支 |
 
 ## 仓库结构
 
 | 路径 | 作用 |
 | :--- | :--- |
-| [`.github/workflows/zwrt-autobuild.yml`](.github/workflows/zwrt-autobuild.yml) | CI 触发、作业与流程编排；具体构建逻辑交由脚本执行 |
+| [`.gitea/workflows/zwrt-autobuild.yml`](.gitea/workflows/zwrt-autobuild.yml) | Gitea Actions 触发、作业与流程编排；具体构建逻辑交由脚本执行 |
 | [`scripts/`](scripts/) | 构建、配置、打包、签名与发布脚本；上游补丁位于 `scripts/patches/` |
 | [`keys/`](keys/) | 仅保存固件验签公钥；私钥不入库 |
-| [`tests/`](tests/) | 离线回归测试：发布签名、多目标产物、IPTV 隔离、全量包冲突、工作流摘要、宿主 LLVM 登记与停建机型 |
+| [`tests/`](tests/) | 离线回归测试：Gitea 发布与清理、发布签名、多目标产物、IPTV 隔离、全量包冲突、工作流摘要、宿主 LLVM 登记与停建机型 |
 | [`docs/`](docs/README.md) | 详细指南与参考资料；从文档导航开始 |
 | [`LICENSE`](LICENSE) | 本仓库脚本的 MIT 许可证 |
 | [`README.md`](README.md) | 项目主说明文档 |
@@ -44,7 +44,7 @@ GitHub Actions 工作流每周自动运行一次，也可手动触发。它沿�
 
 ### 使用已发布产物
 
-从 [GitHub Releases](https://github.com/zhz8888/ZWRT-AutoBuild/releases) 下载同一版本的全部附件到同一个目录。在 Linux 或 WSL 中检出本仓库后，于仓库根目录执行：
+从 [Gitea Releases](http://100.113.42.54:3088/zhz8888/ZWRT-AutoBuild/releases) 下载同一版本的全部附件到同一个目录。在 Linux 或 WSL 中检出本仓库后，于仓库根目录执行：
 
 ```bash
 bash scripts/verify-release.sh /path/to/release-assets
@@ -54,7 +54,7 @@ bash scripts/verify-release.sh /path/to/release-assets
 
 ### 本地构建
 
-这些脚本可以脱离 GitHub Actions，在 Linux 或 WSL 中单独运行。前置条件、完整命令、验收标准、增量构建与故障排查见[本地构建指南](docs/LOCAL-BUILD.md)。完整构建可能耗时数小时。
+这些脚本可以脱离 Gitea Actions，在 Linux 或 WSL 中单独运行。前置条件、完整命令、验收标准、增量构建与故障排查见[本地构建指南](docs/LOCAL-BUILD.md)。完整构建可能耗时数小时。
 
 ## 文档
 
@@ -62,7 +62,7 @@ bash scripts/verify-release.sh /path/to/release-assets
 
 | 文档 | 内容 |
 | :--- | :--- |
-| [CI 流水线](docs/CI-PIPELINE.md) | 触发方式与参数、提交固化、作业结构、SDK 缓存、构建退出码、脚本分工 |
+| [CI 流水线](docs/CI-PIPELINE.md) | Gitea Actions 触发方式与参数、提交固化、作业结构、SDK 缓存、构建退出码、脚本分工 |
 | [软件包选择与镜像定制](docs/PACKAGE-SELECTION.md) | 编译范围、全机型通用包、仅光口机型的 IPTV 套件、仅 USB 机型的扩展、额外软件包、固定 rootfs 槽位限制、默认主题、孤立子选项清理 |
 | [上游修正补丁](docs/UPSTREAM-PATCHES.md) | 对上游源码应用的补丁、幂等处理，以及随 `next` 演进移除的旧补丁 |
 | [支持机型](docs/DEVICES.md) | 32 款机型的统一构建清单：机型名称、Profile、芯片 / 内存 / 闪存、接口规格、定义位置与固件刷机说明；实际信息以上游项目 README 为准 |

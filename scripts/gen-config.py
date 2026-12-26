@@ -26,7 +26,7 @@ kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置的 md5
   BUILD_ALL_KMODS     1 表示全量编出内核模块（CONFIG_ALL_KMODS）
   ZWRT_SHA_SHORT      本次构建的 ZWRT 提交短哈希（resolve-commit.sh 产出）
   BUILD_DATE          固件版本里的构建日期，格式 YYYYMMDD（北京时间）
-  GITHUB_ENV          GitHub Actions 环境文件，用于输出 ZWRT_DEVICES
+  GITHUB_ENV          Actions 环境文件，用于输出 ZWRT_DEVICES
 
 ZWRT v4.0 的 next 主线有两个互相独立的 target（Kconfig 的 target 是单选，
 同一个 .config 不能同时启用两个），因此每次只生成一个 target 的配置：
@@ -269,7 +269,7 @@ def resolve_target_from_env() -> str | None:
 
 
 def build_matrix_entries(root: pathlib.Path, wanted: list[str]) -> list[dict[str, str]]:
-    """给 GitHub Actions matrix 返回需要构建的 target 列表（按 DEVICES_INPUT 收窄）。"""
+    """给 Actions matrix 返回需要构建的 target 列表（按 DEVICES_INPUT 收窄）。"""
     all_devices: dict[str, list[str]] = {t: discover_devices(root, t) for t in TARGETS}
     known = {d for ds in all_devices.values() for d in ds}
     unknown = [d for d in wanted if d not in known]
@@ -423,7 +423,7 @@ def main() -> int:
 
     board, subtarget = target.split("/", 1)
     lines = [
-        "# 由 .github/workflows/zwrt-autobuild.yml 自动生成",
+        "# 由 .gitea/workflows/zwrt-autobuild.yml 自动生成",
         f"CONFIG_TARGET_{board}=y",
         f"CONFIG_TARGET_{board}_{subtarget}=y",
         # 同一 target 内的设备共用同一个内核，保证 vermagic 一致；只有未指定

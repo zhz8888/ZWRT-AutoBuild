@@ -1,6 +1,6 @@
 # 发布产物与版本
 
-产物有两条发布渠道：GitHub Release（固件 + 压缩包）与 `ci-artifact/<北京时间>`
+产物有两条发布渠道：Gitea Release（固件 + 压缩包）与 `ci-artifact/<北京时间>`
 分支（固件 + 原始 `.apk`）。
 
 每个 target 单独编译、单独打包；镜像与包数量随上游机型与 feeds 变化，构建摘要与
@@ -10,9 +10,11 @@
 
 ---
 
-## 一、GitHub Release
+## 一、Gitea Release
 
-Release 是多个 target 产物的扁平合集：
+Release 发布在 [Gitea 仓库](http://100.113.42.54:3088/zhz8888/ZWRT-AutoBuild/releases)，
+是多个 target 产物的扁平合集。发布脚本先创建草稿并上传全部附件，全部成功后才撤销
+草稿标记；同名标签再次发布时会替换旧 Release 与旧附件。
 
 | 文件 | 说明 |
 | :--- | :--- |

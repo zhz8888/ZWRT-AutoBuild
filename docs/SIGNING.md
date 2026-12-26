@@ -33,7 +33,7 @@ apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使
 ### 仓库公钥与发布清单
 
 - 仓库只保存公钥 [`keys/firmware-signing.pub`](../keys/firmware-signing.pub)（指纹
-  `b2718e3acff1112f`）。对应私钥不入库，CI 从 Actions Secret
+  `b2718e3acff1112f`）。对应私钥不入库，CI 从 Gitea 仓库 Secret
   **`FIRMWARE_SIGN_KEY`** 读取；本地开发时可放在被 `.gitignore` 忽略的
   `.keys/firmware-signing.key`。
 - [`scripts/compose-release.sh`](../scripts/compose-release.sh) 生成 `sha256sums.txt`，
@@ -74,7 +74,7 @@ bash scripts/verify-release.sh /path/to/release-assets
 ```
 
 `verify-release.sh` 先验 `sha256sums.txt.sig` 的签名，再执行 `sha256sum -c`，
-并拒绝目录中夹带的未签名文件。GitHub Release API 提供的 SHA-256 只作额外
+并拒绝目录中夹带的未签名文件。Gitea Release API 提供的 SHA-256 只作额外
 参考，不是本项目的信任根。签名与验签脚本自身可用
 `bash tests/test-release-signing.sh` 回归（仅生成临时测试密钥，不读取生产私钥）。
 

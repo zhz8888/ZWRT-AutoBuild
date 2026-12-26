@@ -9,7 +9,7 @@
 #
 # 环境变量 ZWRT_TARGET 指定本次构建的 target（默认 zte/zx279133）。
 #
-# 退出码语义（写入 GITHUB_OUTPUT 的 rc）：
+# 退出码语义（写入 Actions 输出文件 GITHUB_OUTPUT 的 rc）：
 #   0  make world 完全成功
 #   1  关键产物缺失（无固件镜像或内核包），构建视为失败
 #   2  部分软件包失败，但镜像与内核已产出，产物仍可用
@@ -20,7 +20,7 @@
 # 必须让工作流红掉，而不是靠 ::warning:: 静默过去。
 set -uo pipefail
 
-# 在 GitHub Actions 之外（本地复现）运行时 GITHUB_OUTPUT 并不存在，
+# 在 Actions 之外（本地复现）运行时 GITHUB_OUTPUT 并不存在，
 # 直接引用会让 set -u 报 unbound variable，把已经成功的构建判成失败。
 # 落到 /dev/null 即可：本地没有下游步骤需要读这个输出。
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
@@ -45,7 +45,13 @@ mkdir -p "$(dirname "$LOG")"
 cd "$ROOT"
 
 set +e
-make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" world 2>&1 | tee -a "$LOG"
+MAKE_ARGS=(-j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m")
+# 上游 include/download.mk 会用 .config 里的空 CONFIG_DOWNLOAD_TOOL_CUSTOM
+# 覆盖同名环境变量；作为 make 命令行变量传入，download.pl 才会使用镜像下载工具。
+if [ -n "${DOWNLOAD_TOOL_CUSTOM:-}" ]; then
+  MAKE_ARGS+=("CONFIG_DOWNLOAD_TOOL_CUSTOM=$DOWNLOAD_TOOL_CUSTOM")
+fi
+make "${MAKE_ARGS[@]}" world 2>&1 | tee -a "$LOG"
 rc=${PIPESTATUS[0]}
 set -e
 

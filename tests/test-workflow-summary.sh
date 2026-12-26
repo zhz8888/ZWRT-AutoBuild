@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 工作流摘要回归：只读取 .github/workflows/zwrt-autobuild.yml 和合成的最小产物目录，
-# 不访问网络、不调用 GitHub API、不接触真实发布产物。验证每个作业「写入任务摘要」
-# 步骤的真实 run 脚本在替换 GitHub 表达式后可被 bash 解析；再在桩目录上执行发布摘要，
+# 工作流摘要回归：只读取 .gitea/workflows/zwrt-autobuild.yml 和合成的最小产物目录，
+# 不访问网络、不调用 Gitea API、不接触真实发布产物。验证每个作业「写入任务摘要」
+# 步骤的真实 run 脚本在替换 Actions 表达式后可被 bash 解析；再在桩目录上执行发布摘要，
 # 检查生成的 Markdown 内容、文件计数与退出码。
 set -euo pipefail
 
@@ -23,7 +23,7 @@ import sys
 
 repo = Path(sys.argv[1])
 work = Path(sys.argv[2])
-text = (repo / ".github/workflows/zwrt-autobuild.yml").read_text(encoding="utf-8")
+text = (repo / ".gitea/workflows/zwrt-autobuild.yml").read_text(encoding="utf-8")
 lines = text.splitlines()
 
 def job_of(index):
@@ -66,7 +66,7 @@ assert set(blocks) == {"build-sdk", "build", "publish"}, sorted(blocks)
 expr = re.compile(r"\$\{\{.*?\}\}")
 for job, script in blocks.items():
     rendered = expr.sub("github_expression_value", script)
-    assert "${{" not in rendered, f"{job}: 仍有未替换的 GitHub 表达式"
+    assert "${{" not in rendered, f"{job}: 仍有未替换的 Actions 表达式"
     (work / f"summary-{job}.sh").write_text(rendered, encoding="utf-8", newline="\n")
 
 publish = blocks["publish"]

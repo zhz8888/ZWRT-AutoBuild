@@ -7,10 +7,7 @@
 # 打出来，否则问题要等到几十分钟后才在编译阶段暴露，且日志里只有一行
 # 与真正原因相距很远的 "missing dependencies"。
 #
-# 实测踩到的例子：package/zte/zte-mt7916-mtwifi 的源码包 18 MiB，托管在
-# raw.githubusercontent.com，直连 90 秒只到 2.7 MiB 就超时；同一文件走
-# gh-proxy 镜像 53 秒下完且哈希一致。CI 的 GitHub 运行器直连正常，只有
-# 本地与国内网络才复现，所以这条回退做成可选开关而不是默认行为。
+# 工作流默认设置 RAW_GITHUB_PROXY；脚本保留可选开关，直连正常时无需镜像。
 #
 # 环境变量:
 #   RAW_GITHUB_PROXY   形如 https://gh-proxy.com/ 的前缀。设置后，失败项若
@@ -24,8 +21,15 @@ cd "$ROOT"
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 
+MAKE_DL_ARGS=(-j"$(nproc)")
+# 与 build.sh 相同：覆盖 .config 中空的 CONFIG_DOWNLOAD_TOOL_CUSTOM，
+# 让预下载也使用 DOWNLOAD_TOOL_CUSTOM 指定的镜像下载工具。
+if [ -n "${DOWNLOAD_TOOL_CUSTOM:-}" ]; then
+  MAKE_DL_ARGS+=("CONFIG_DOWNLOAD_TOOL_CUSTOM=$DOWNLOAD_TOOL_CUSTOM")
+fi
+
 run_download() {
-  make -j"$(nproc)" download 2>&1 | tee "$LOG"
+  make "${MAKE_DL_ARGS[@]}" download 2>&1 | tee "$LOG"
   return "${PIPESTATUS[0]}"
 }
 
@@ -66,7 +70,7 @@ for pkg in $failed; do
   [ -f "$mkfile" ] || continue
   grep -q 'raw\.githubusercontent\.com' "$mkfile" || continue
   echo "--- 重试 $pkg"
-  RAW_GITHUB_PROXY="$RAW_GITHUB_PROXY" make "$pkg/download" 2>&1 | tail -5
+  RAW_GITHUB_PROXY="$RAW_GITHUB_PROXY" make "${MAKE_DL_ARGS[@]}" "$pkg/download" 2>&1 | tail -5
   retried=$((retried + 1))
 done
 

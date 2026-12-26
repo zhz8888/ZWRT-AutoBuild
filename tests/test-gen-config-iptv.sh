@@ -69,7 +69,7 @@ def per_device(lines):
     return found
 
 # 工作流不能再把 IPTV 写入全局 EXTRA_PACKAGES。
-wf = (repo / ".github/workflows/zwrt-autobuild.yml").read_text().splitlines()
+wf = (repo / ".gitea/workflows/zwrt-autobuild.yml").read_text().splitlines()
 extra_line = next(l for l in wf if l.startswith("  EXTRA_PACKAGES:"))
 assert "luci-app-zte-iptv" not in extra_line, extra_line
 

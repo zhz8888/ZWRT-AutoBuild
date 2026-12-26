@@ -1,6 +1,9 @@
 name: ZWRT 自动构建
 
 # ---------------------------------------------------------------------------
+# 发布目标为 Gitea Release 与 ci-artifact 分支。
+# 上游 ZWRT 与外部软件包从 GitHub 获取，统一使用 https://gh-proxy.com/ 加速。
+# ---------------------------------------------------------------------------
 # 构建 https://github.com/fxfall/ZWRT.git 的 next 主线（ZWRT v4.0）
 #   * zte/zx279133  target：ZX279133 / ZX279132（Cortex-A53）全部机型固件镜像
 #   * zx279131/generic target：ZX279131 系机型固件镜像
@@ -79,6 +82,19 @@ env:
   ZWRT_REPOSITORY: fxfall/ZWRT
   ZWRT_REF: ${{ github.event.inputs.ref || 'next' }}
   DEVICES_INPUT: ${{ github.event.inputs.devices }}
+  # GNU tar 的 configure 默认拒绝 root 用户，需要显式允许。
+  FORCE_UNSAFE_CONFIGURE: "1"
+  # GitHub 文件下载经 https://gh-proxy.com/ 加速。
+  RAW_GITHUB_PROXY: https://gh-proxy.com/
+  # OpenWrt download.pl 优先使用的源码镜像。
+  DOWNLOAD_MIRROR: https://sources-cdn.immortalwrt.org
+  # 语言包管理器使用国内镜像。
+  GOPROXY: https://goproxy.cn,direct
+  GOSUMDB: sum.golang.google.cn
+  NPM_CONFIG_REGISTRY: https://registry.npmmirror.com
+  YARN_REGISTRY: https://registry.npmmirror.com
+  PIP_INDEX_URL: https://mirrors.ustc.edu.cn/pypi/simple
+  PIP_TRUSTED_HOST: mirrors.ustc.edu.cn
   EXTRA_PACKAGES: luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky
   AURORA_THEME_REPO: https://github.com/eamonxg/luci-theme-aurora.git
   # 外部包仓库固定到提交，避免同一 ZWRT 提交在不同时间构建出不同内容
@@ -111,6 +127,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: 配置 GitHub 加速源与 Cargo 国内镜像
+        run: |
+          bash repo/scripts/configure-github-proxy.sh
+          bash repo/scripts/configure-cargo-mirror.sh
+
       - name: 解析 ZWRT 提交
         id: resolve
         run: bash repo/scripts/resolve-commit.sh "${ZWRT_REPOSITORY}" "${ZWRT_REF}"
@@ -119,14 +140,10 @@ jobs:
         id: date
         run: echo "date=$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
 
+      # 上游仓库不在 Gitea 中，不能用 actions/checkout 跨仓库检出。
+      # 脚本按固定提交浅克隆 GitHub 上游，使用上一步配置的 Git 加速。
       - name: 检出 ZWRT 源码（扫描机型定义）
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ env.ZWRT_REPOSITORY }}
-          ref: ${{ steps.resolve.outputs.sha }}
-          path: zwrt-scan
-          fetch-depth: 1
-          persist-credentials: false
+        run: bash repo/scripts/checkout-zwrt.sh zwrt-scan "${{ steps.resolve.outputs.sha }}"
 
       - name: 生成构建目标矩阵
         id: targets
@@ -153,6 +170,9 @@ jobs:
       # 提交与构建日期统一取 prepare 的输出，不再在每个矩阵 job 重复解析。
       ZWRT_SHA: ${{ needs.prepare.outputs.sha }}
       ZWRT_SHA_SHORT: ${{ needs.prepare.outputs.short }}
+      # 上游 tools/compile 与 make world 通过 download.pl 调 curl，不读取 Git 代理；
+      # 用项目脚本接管下载，把 GitHub 文件请求改写到 RAW_GITHUB_PROXY 镜像。
+      DOWNLOAD_TOOL_CUSTOM: ${{ github.workspace }}/repo/scripts/download-tool.sh
     steps:
       - name: 检出本仓库
         uses: actions/checkout@v7
@@ -161,20 +181,19 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: 配置 GitHub 加速源与 Cargo 国内镜像
+        run: |
+          bash repo/scripts/configure-github-proxy.sh
+          bash repo/scripts/configure-cargo-mirror.sh
+
       - name: 检出 ZWRT 源码
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ env.ZWRT_REPOSITORY }}
-          ref: ${{ needs.prepare.outputs.sha }}
-          path: zwrt
-          fetch-depth: 1
-          persist-credentials: false
+        run: bash repo/scripts/checkout-zwrt.sh zwrt "${{ needs.prepare.outputs.sha }}"
 
       # 工具链、宿主工具、include、内核头文件来源与本仓库补丁共同决定 SDK
       # 缓存是否可复用。不把整个 ZWRT 提交放进 key，否则每周上游一有提交
       # 缓存就必然失效。
       #
-      # 本地补丁必须计入：scripts/patches 会改内核 7.3 的模块路径，若缓存里的
+      # 本仓库补丁必须计入：scripts/patches 会改内核 7.3 的模块路径，若缓存里的
       # 工具链与当前补丁不匹配，内核头文件可能与源码不一致。内核版本文件
       # （kernel-*）与头文件补丁（patches-*）同理。
       - name: 计算 SDK 缓存键
@@ -199,10 +218,7 @@ jobs:
           path: sdk-cache
           key: ${{ steps.sdk-key.outputs.key }}
 
-      - name: 释放运行器磁盘空间
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: bash repo/scripts/free-disk.sh
-
+      # 安装宿主编译依赖，并把 apt 源切到中科大镜像。
       - name: 安装宿主编译依赖
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: bash repo/scripts/install-deps.sh
@@ -255,19 +271,23 @@ jobs:
       # 目标名是 <目录>/compile，不是 tools/stamp-compile —— 后者只是 Makefile
       # 里的变量名（$(curdir)/stamp-compile），传给 make 会报「build failed」。
       # 分成两个步骤：宿主机工具与交叉工具链各自耗时、失败点一目了然。
-      # 注意 GitHub Actions 的 timeout-minutes 约束的是整个 job，拆分步骤本身
+      # 注意 Actions 的 timeout-minutes 约束的是整个 job，拆分步骤本身
       # 不会重置计时；真正降低超时风险的是上面的宿主 LLVM 和 job 级 180 分钟余量。
       - name: 编译宿主机工具
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
           cd zwrt
-          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" tools/compile
+          # 上游 include/download.mk 会用 .config 里的空 CONFIG_DOWNLOAD_TOOL_CUSTOM
+          # 覆盖同名环境变量，必须以 make 命令行变量传入才能让 download.pl 使用镜像工具。
+          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" \
+            CONFIG_DOWNLOAD_TOOL_CUSTOM="$DOWNLOAD_TOOL_CUSTOM" tools/compile
 
       - name: 编译交叉工具链
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
           cd zwrt
-          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" toolchain/compile
+          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" \
+            CONFIG_DOWNLOAD_TOOL_CUSTOM="$DOWNLOAD_TOOL_CUSTOM" toolchain/compile
 
       - name: 打包 SDK 工具链缓存
         if: steps.sdk-cache.outputs.cache-hit != 'true'
@@ -322,6 +342,8 @@ jobs:
       ZWRT_TARGET: ${{ matrix.target }}
       ZWRT_SHA: ${{ needs.prepare.outputs.sha }}
       ZWRT_SHA_SHORT: ${{ needs.prepare.outputs.short }}
+      # 与 build-sdk 相同：源码包下载统一经 GitHub 镜像，避免直连超时。
+      DOWNLOAD_TOOL_CUSTOM: ${{ github.workspace }}/repo/scripts/download-tool.sh
       # 与全局 ZWRT_REF 相同：若输入是分支名则记录分支名，若是提交哈希则记录哈希。
       ZWRT_REF_RESOLVED: ${{ github.event.inputs.ref || 'next' }}
     steps:
@@ -334,18 +356,17 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: 配置 GitHub 加速源与 Cargo 国内镜像
+        run: |
+          bash repo/scripts/configure-github-proxy.sh
+          bash repo/scripts/configure-cargo-mirror.sh
+
       - name: 检出 ZWRT 源码
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ env.ZWRT_REPOSITORY }}
-          # prepare 已把引用固化成 40 位哈希，所有 job 使用同一个提交
-          ref: ${{ needs.prepare.outputs.sha }}
-          path: zwrt
-          fetch-depth: 1
-          persist-credentials: false
+        # prepare 已把引用固化成 40 位哈希，所有 job 使用同一个提交
+        run: bash repo/scripts/checkout-zwrt.sh zwrt "${{ needs.prepare.outputs.sha }}"
 
       # SDK job 已把工具链与宿主机工具打包进 sdk-cache/sdk-staging.tar.gz。
-      # 优先复用 Actions 缓存；同一次运行里缓存还没落盘时，用 artifact 兜底。
+      # 优先复用 Gitea Actions 缓存；缓存未命中或未落盘时用本次运行的 artifact 兜底。
       # 缓存键必须和 build-sdk matrix job 的完全一致（含目标 ID）。
       - name: 计算 SDK 缓存键
         id: sdk-key
@@ -398,9 +419,7 @@ jobs:
           echo "apk 签名公钥 SHA-256："
           openssl pkey -in zwrt/private-key.pem -pubout -outform DER | sha256sum
 
-      - name: 释放运行器磁盘空间
-        run: bash repo/scripts/free-disk.sh
-
+      # 本作业安装编译依赖和预编译 LLVM，apt 使用中科大镜像。
       - name: 安装宿主编译依赖
         run: bash repo/scripts/install-deps.sh
 
@@ -409,11 +428,10 @@ jobs:
       - name: 配置宿主 LLVM 作为 BPF 工具链
         run: bash repo/scripts/setup-host-llvm.sh zwrt
 
-      # 只恢复、不保存。zwrt/dl 在完整构建后实测接近 10 GiB，而公开仓库的
-      # Actions 缓存配额只有 10 GB —— 保存它会把 190 MiB 的 SDK 缓存挤出去，
-      # 而 SDK 缓存才是真正省时间的那一份。
+      # 只恢复、不保存。zwrt/dl 在完整构建后实测接近 10 GiB，缓存压缩与落盘
+      # 本身耗时；SDK 缓存才是真正省时间的那一份，由上面的 actions/cache 保存。
       #
-      # 运行器在境外，源码包直连下载约 1.2 GB，比维护这份缓存划算。
+      # 源码包经国内镜像与 gh-proxy.com 加速下载，比维护约 10 GiB 的大缓存划算。
       # 保留 restore 是为了将来若手工放入一份精简的 dl 缓存能直接命中；
       # 平时它就是一次快速 miss。
       - name: 恢复下载的源码包缓存
@@ -513,9 +531,8 @@ jobs:
           fi
 
       - name: 预下载源码包
-        # 失败不会中断构建，脚本会列出失败清单。GitHub 运行器直连
-        # raw.githubusercontent.com 正常，故不设 RAW_GITHUB_PROXY；
-        # 本地复现时若卡在该域名，可设它让脚本经镜像重试。
+        # 失败不会中断构建，脚本会列出失败清单。全局 env 已配置
+        # RAW_GITHUB_PROXY，raw.githubusercontent.com 直连失败时脚本会经镜像重试。
         run: bash repo/scripts/download-sources.sh zwrt
 
       - name: 编译（make world）
@@ -605,7 +622,7 @@ jobs:
 
 
   # -------------------------------------------------------------------------
-  # 发布：把镜像与软件包发布为 GitHub Release，同时推送到 ci-artifact 分支。
+  # 发布：把镜像与软件包发布为 Gitea Release，同时推送到 ci-artifact 分支。
   #
   # 两件事合并在同一个 job 里：它们都要下载同一批 artifact、读同一份
   # build-meta.env，拆成两个 job 等于把相同的下载与准备重复一遍，
@@ -635,6 +652,11 @@ jobs:
           path: repo
           fetch-depth: 1
           persist-credentials: false
+
+      - name: 配置 GitHub 加速源与 Cargo 国内镜像
+        run: |
+          bash repo/scripts/configure-github-proxy.sh
+          bash repo/scripts/configure-cargo-mirror.sh
 
       # 发布签名使用独立的 Ed25519 固件密钥；这里按锁定提交编译 usign，
       # 不依赖 Ubuntu 软件源是否提供该工具。
@@ -718,10 +740,10 @@ jobs:
           USIGN: ${{ runner.temp }}/zwrt-usign/usign
         run: bash repo/scripts/verify-release.sh release-assets repo/keys/firmware-signing.pub
 
-      - name: 创建或替换 GitHub Release
+      - name: 创建或替换 Gitea Release
         id: release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
         run: |
           bash repo/scripts/publish-release.sh release-assets \
             "${{ steps.stamp.outputs.tag }}" \
@@ -745,7 +767,7 @@ jobs:
       - name: 推送到 ci-artifact 分支
         if: always()
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
         run: |
           bash repo/scripts/publish-branch.sh staging \
             "${{ steps.stamp.outputs.branch }}" \
@@ -756,7 +778,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
         run: |
           bash repo/scripts/prune-branches.sh "${GITHUB_REPOSITORY}" 4
 

@@ -70,7 +70,7 @@ import re
 import sys
 
 repo = Path(sys.argv[1])
-text = (repo / ".github/workflows/zwrt-autobuild.yml").read_text(encoding="utf-8")
+text = (repo / ".gitea/workflows/zwrt-autobuild.yml").read_text(encoding="utf-8")
 
 def job_block(name):
     m = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", text, re.M | re.S)

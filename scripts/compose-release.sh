@@ -3,7 +3,7 @@
 #
 # 用法: compose-release.sh <产物根目录> <发布标签> <发布名称>
 #
-# GitHub Release 的附件是扁平的，因此把子目录中的文件全部移动到根目录。
+# Gitea Release 的附件是扁平的，因此把子目录中的文件全部移动到根目录。
 # 固件（.bin/.itb）与压缩包（.tar.gz）文件名已带目标标识，互不冲突。
 # 元数据文件（profiles.json / *.buildinfo）来自多个 target 时会重名：
 # 主目标 zte/zx279133 沿用原文件名（旧脚本兼容），其余目标加 <目标ID>- 前缀。
