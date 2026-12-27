@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
 # 创建或替换 Gitea Release，并上传全部产物。
-#
 # 用法: publish-release.sh <产物根目录> <发布标签> <发布名称> <仓库全名>
-#
-# 环境变量:
-#   GITEA_TOKEN    必填，Gitea 访问令牌；Actions 中由 secrets.GITEA_TOKEN 注入
-#   GITEA_API_URL  可选，Gitea API 根地址；未设置时回退到 GITHUB_API_URL
-#
-# Release 先以草稿创建并逐个上传附件，全部成功后才发布，避免半成品对外可见。
-# 任何一步失败都会删除本次草稿；同名旧 Release 的处理与 GitHub CLI 的
-# --cleanup-tag 一致：先删除旧 Release 与标签，再重新创建。
 set -euo pipefail
 
 ASSETS="$(cd "${1:?用法: publish-release.sh <产物根目录> <发布标签> <发布名称> <仓库全名>}" && pwd)"
@@ -106,8 +97,7 @@ case "$code" in
       200|204) ;;
       *) show_failure "删除旧 Gitea Release 失败" "$code"; exit 1 ;;
     esac
-    # 删除 Release 不会自动删除同名 Git 标签；标签删除失败不阻断，
-    # 后续创建 Release 仍可复用已存在的标签。
+    # 删除标签失败不阻断，后续创建 Release 仍可复用已有标签。
     code="$(api -o /dev/null -w '%{http_code}' -X DELETE "$API/repos/$REPO/tags/$ENC_TAG")" || code=000
     case "$code" in
       200|204|404) ;;

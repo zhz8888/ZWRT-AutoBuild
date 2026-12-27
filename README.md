@@ -64,18 +64,20 @@ bash scripts/verify-release.sh /path/to/release-assets
 
 | 文档 | 内容 |
 | :--- | :--- |
-| [CI 流水线](docs/CI-PIPELINE.md) | 无缓存全量构建流程、触发方式与参数、提交固化、作业结构、构建退出码、脚本分工 |
+| [CI 流水线](docs/CI-PIPELINE.md) | 无缓存全量构建流程、触发方式与参数、提交固化、作业结构、构建结果与输出码、脚本分工 |
 | [软件包选择与镜像定制](docs/PACKAGE-SELECTION.md) | 编译范围、全机型通用包、仅光口机型的 IPTV 套件、仅 USB 机型的扩展、额外软件包、固定 rootfs 槽位限制、默认主题、孤立子选项清理 |
 | [上游修正补丁](docs/UPSTREAM-PATCHES.md) | 对上游源码应用的补丁、幂等处理，以及随 `next` 演进移除的旧补丁 |
 | [支持机型](docs/DEVICES.md) | 32 款机型的统一构建清单：机型名称、Profile、芯片 / 内存 / 闪存、接口规格、定义位置与固件刷机说明；实际信息以上游项目 README 为准 |
 | [发布产物与版本](docs/RELEASES.md) | Release 附件格式、`ci-artifact` 分支布局、发布命名、固件版本串、32 字节固件头限制 |
 | [签名与验签](docs/SIGNING.md) | apk 索引签名、Ed25519 发布清单、设备端验签、宿主机验签、密钥轮换与信任边界 |
 | [本地构建指南](docs/LOCAL-BUILD.md) | 宿主依赖、最短命令路径、完整本地构建、验收标准、常见故障、增量构建 |
+| [构建与发布脚本参考](docs/SCRIPTS.md) | 各脚本的用途、参数、环境变量、关键流程、产物与失败语义 |
+| [离线回归测试](docs/TESTING.md) | 测试运行方式、各测试覆盖范围、夹具模拟与限制 |
 | [官方源可用范围](docs/OFFICIAL-FEED-COMPAT.md) | 官方源可直接安装的包、kmod 依赖、不可用组件与风险 |
 
 ## 贡献
 
-欢迎提交 issue 与 pull request。每次改动保持聚焦，运行 [`tests/`](tests/) 下与改动相关的回归测试（例如 `bash tests/test-release-signing.sh`），并同步更新对应文档。不要在 issue、pull request 或提交中包含私钥、凭据或敏感日志。
+欢迎提交 issue 与 pull request。每次改动保持聚焦，运行 [`tests/`](tests/) 下与改动相关的回归测试（例如 `bash tests/test-release-signing.sh`），并同步更新对应文档。源码内只保留简短、与代码一致的基础注释，详细行为与参数写在 [`docs/`](docs/README.md) 的专题文档中。不要在 issue、pull request 或提交中包含私钥、凭据或敏感日志。
 
 ## 安全
 

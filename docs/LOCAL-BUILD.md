@@ -242,15 +242,19 @@ bash scripts/download-sources.sh zwrt
 拖到编译阶段才失败，届时日志里只有一行与真正原因相距很远的
 `missing dependencies`。
 
-若卡在 `raw.githubusercontent.com`，可设代理前缀让脚本自动重试：
+若卡在 `raw.githubusercontent.com`，可同时设置代理前缀和自定义下载工具让脚本自动重试：
 
 ```bash
 export RAW_GITHUB_PROXY=https://gh-proxy.com/
+export DOWNLOAD_TOOL_CUSTOM="$PWD/scripts/download-tool.sh"
 bash scripts/download-sources.sh zwrt
 ```
 
-脚本只对声明了该域名的失败包逐包重试，不重跑整树。手动兜底也可以：
-下载同名文件放进 `dl/`，哈希须与 Makefile 的 `PKG_HASH` 一致。
+`download-sources.sh` 只有看到 `DOWNLOAD_TOOL_CUSTOM` 非空时才会把它作为
+`CONFIG_DOWNLOAD_TOOL_CUSTOM` 传给 make；只设 `RAW_GITHUB_PROXY` 时，重试分支仍走原下载路径，
+不会把 URL 改写到镜像。`build.sh` 也读取同一个变量，建议在本次构建环境中一并导出。脚本只对
+声明了该域名的失败包逐包重试，不重跑整树；所有下载失败最终都退出 0，仍须查看警告与失败清单。
+手动兜底也可以：下载同名文件放进 `dl/`，哈希须与 Makefile 的 `PKG_HASH` 一致。
 
 ### 8. 编译
 
@@ -275,17 +279,18 @@ SDK、ImageBuilder 与独立工具链归档（位于 `bin/targets/<target>/` 下
 vermagic 是内核配置的 md5。分两次编译会得到不同 vermagic，kmod 就装不进
 镜像。这也是不能用「先编内核、再编软件包」拆分开跑的原因。
 
-`build.sh` 的退出码语义：
+`build.sh` 的结果语义：
 
-| 码 | 含义 | 处理 |
+| `GITHUB_OUTPUT` 的 `rc` | 含义 | 脚本进程退出码与处理 |
 | :---: | :--- | :--- |
-| 0 | 完全成功 | — |
-| 1 | 关键产物缺失（无镜像、内核包、SDK、ImageBuilder 或独立工具链归档之一） | 构建失败 |
-| 2 | 部分可选包失败，但镜像、内核与全部构建工具归档已产出 | 产物可用 |
+| 0 | 完全成功 | 0，成功 |
+| 1 | 关键产物缺失（无镜像、内核包、SDK、ImageBuilder 或独立工具链归档之一） | 1，构建失败 |
+| 2 | 部分可选包失败，但镜像、内核与全部构建工具归档已产出 | 0，步骤成功并打印 warning，产物可用 |
 
-区分后两者是有意的：feeds 里相当一批包（rust、net-tools、softethervpn 等）
-在较新工具链上本就编不过，与 ZTE 光猫无关；但内核、镜像或任一构建工具归档缺失
-意味着本次全量构建不完整，产物不可用。
+`rc=2` 是写入 `GITHUB_OUTPUT` 的结果值，不是脚本进程退出码：本地直接运行只会看到退出 0。
+只有 `rc=1` 等脚本进程失败才会触发工作流中的内核失败诊断步骤。区分三者是有意的：feeds 里
+相当一批包（rust、net-tools、softethervpn 等）在较新工具链上本就编不过，与 ZTE 光猫无关；
+但内核、镜像或任一构建工具归档缺失意味着本次全量构建不完整，产物不可用。
 
 ### 9. 收集与打包
 

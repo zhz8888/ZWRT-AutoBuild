@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
-# 整理待发布的产物：展平目录、生成校验和、撰写发布说明，并输出发布标签与发布名称。
-#
+# 展平发布产物、生成校验和与发布说明，并输出发布标签与名称。
 # 用法: compose-release.sh <产物根目录> <发布标签> <发布名称>
-#
-# Gitea Release 的附件是扁平的，因此把子目录中的文件全部移动到根目录。
-# 固件（.bin/.itb）、软件包压缩包（.tar.gz）与构建工具归档（.tar.zst）
-# 文件名已带目标标识，互不冲突。
-# 元数据文件（profiles.json / *.buildinfo）来自多个 target 时会重名：
-# 主目标 zte/zx279133 沿用原文件名（旧脚本兼容），其余目标加 <目标ID>- 前缀。
 set -euo pipefail
 
-# CI 之外（本地复现）没有 GITHUB_OUTPUT，直接引用会让 set -u 报错中断。
+# 本地无 GITHUB_OUTPUT 时回退到 /dev/null，避免 set -u 报错。
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 PRIMARY_TARGET="${ZWRT_PRIMARY_TARGET:-zte/zx279133}"
 PRIMARY_ID="${PRIMARY_TARGET//\//-}"
@@ -23,8 +16,7 @@ esac
 mkdir -p "$ASSET_DIR"
 ASSETS="$(cd "$ASSET_DIR" && pwd)"
 
-# 该脚本会递归删除产物目录下的所有子目录，拒绝根目录、当前目录和
-# Git 仓库根目录，避免把工作树当成发布目录。
+# 脚本会递归清理子目录，拒绝根目录、当前目录及其祖先和 Git 仓库根目录。
 case "$(pwd)/" in "$ASSETS"/*) bad_assets=1 ;; *) bad_assets=0 ;; esac
 if [ "$ASSETS" = "/" ] || [ "$ASSETS" = "$(pwd)" ] || [ "$bad_assets" -eq 1 ]; then
   echo "::error::拒绝使用危险产物目录: $ASSETS"
@@ -41,8 +33,7 @@ NAME="${3:?用法: compose-release.sh <产物根目录> <发布标签> <发布�
 echo "tag=$TAG" >> "$OUTPUT"
 echo "name=$NAME" >> "$OUTPUT"
 
-# 先把各目标目录（images/<board>/<subtarget>/、packages/<board>/<subtarget>/）中
-# 的发布文件搬到根目录。元数据重名时按目标加前缀，避免后一个 target 覆盖前一个。
+# 将各目标目录的发布文件搬到根目录，非主目标的 profiles/buildinfo 改名隔离。
 while IFS= read -r -d '' f; do
   rel="${f#"$ASSETS"/}"
   case "$rel" in
@@ -65,18 +56,16 @@ while IFS= read -r -d '' f; do
       echo "::error::展平产物时文件名冲突且内容不同: $rel -> $dest"
       exit 1
     fi
-    # 内容相同的重复附件（如各 target 的同一把 public-key.pem）只保留根目录一份
+    # 内容相同的重复附件只保留根目录一份。
     continue
   fi
   mv "$f" "$dest"
-# 只取 images/<board>/<subtarget>/<file> 与 packages/<board>/<subtarget>/<file>
-# 这两层目标目录顶层的文件；packages/<target>/packages/ 等原始包目录里的
-# Packages.manifest、索引等不是 Release 附件，不能一并展平。
+# 只展平 images/<board>/<subtarget>/ 与 packages/<board>/<subtarget>/ 顶层的发布附件，原始包目录不参与。
 done < <(find "$ASSETS" -mindepth 4 -maxdepth 4 -type f \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' \
      -o -name '*.tar.zst' -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \
      -o -name 'public-key.pem' \) -print0)
 
-# 未拆目标目录的平铺输入（测试与旧调用）保持原样；只清理剩余子目录。
+# 平铺输入保持原样，只清理剩余子目录。
 find "$ASSETS" -mindepth 1 -type d -exec rm -rf {} + 2>/dev/null || true
 
 n=$(find "$ASSETS" -maxdepth 1 -type f ! -name README.md ! -name sha256sums.txt | wc -l)
@@ -85,17 +74,14 @@ if [ "$n" -eq 0 ]; then
   exit 1
 fi
 
-# 清单覆盖发布目录里除说明与清单自身以外的全部附件：固件、软件包、
-# apk 公钥、构建工具归档以及按目标的 profiles/buildinfo 元数据。fwupdate 依赖签名后的
-# profiles.json 选择与当前设备匹配的镜像，因此元数据也必须有哈希保护。
+# 清单覆盖除说明与自身外的全部附件；fwupdate 依赖签名后的 profiles.json，元数据也必须纳入。
 ( cd "$ASSETS" && find . -maxdepth 1 -type f \
     \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' -o -name '*.tar.zst' -o -name 'public-key.pem' \
        -o -name 'profiles.json' -o -name 'profiles-*.json' -o -name '*.manifest' -o -name '*.buildinfo' \) -print0 \
     | sort -z | xargs -0 -r sha256sum > sha256sums.txt )
 cat "$ASSETS/sha256sums.txt"
 
-# 提交哈希由 build job 解析后经 build-meta.env 传过来；缺失时降级显示 unknown，
-# 不能让发布说明因为取不到哈希而失败。
+# 构建元数据缺失时降级为 unknown，不阻断发布说明生成。
 SHA="${ZWRT_SHA:-unknown}"
 SHA_SHORT="${ZWRT_SHA_SHORT:-unknown}"
 REF_RESOLVED="${ZWRT_REF_RESOLVED:-${ZWRT_REF:-unknown}}"

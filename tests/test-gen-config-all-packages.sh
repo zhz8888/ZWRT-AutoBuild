@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 全量构建配置回归：只构造最小 target/linux 目录调用 gen-config.py，
-# 不访问网络、不执行编译。每次构建都必须固定开启全部可选用户态包、全部可选
-# 内核模块，以及 SDK、ImageBuilder、独立工具链的打包开关；互斥变体被显式关闭，
-# 镜像需要的 nftables/ttyd 选项不变，旧的 BUILD_ALL_* 环境变量不能关掉全量。
+# 全量构建配置回归：用最小 target/linux 夹具调用 gen-config.py，验证两个 target
+# 始终启用全部用户态包、内核模块与构建工具打包，且不受旧 BUILD_ALL_* 开关影响。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,7 +20,7 @@ EOF
 
 run_gen() {
   local target="$1" name="$2"
-  # 即使调用方仍传入旧开关并设为 0，新配置也必须始终全量。
+  # 旧 BUILD_ALL_* 开关设为 0 时，仍必须生成全量配置。
   GITHUB_ENV="$WORK/github-env-$name" ZWRT_TARGET="$target" DEVICES_INPUT="" \
   EXTRA_PACKAGES="luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky" \
   BUILD_ALL_PACKAGES=0 BUILD_ALL_KMODS=0 \
@@ -73,7 +71,6 @@ for name in ("zte-all", "generic-all"):
     for sym in conflict_symbols:
         active = [l for l in lines if l.startswith(sym + "=")]
         assert not active, f"{name}: {sym} 仍有启用赋值 {active}"
-    # 全量模式不能把镜像所需的 nftables/ttyd 选项改掉，也不能覆盖全局 =y 列表。
     for sym in ("miniupnpd-nftables", "ttyd", "luci-app-upnp", "luci-app-ttyd", "firewall4"):
         assert f"CONFIG_PACKAGE_{sym}=y" in lines, f"{name}: 缺少 CONFIG_PACKAGE_{sym}=y"
     assert "# CONFIG_PACKAGE_firewall is not set" in lines, f"{name}: firewall 未显式关闭"

@@ -1,32 +1,9 @@
 #!/usr/bin/env bash
-# 把固件镜像、全量 kmod 与全量 Target 软件包推送到本仓库的 ci-artifact 分支。
-#
+# 把固件镜像、全量 kmod 与全量 Target 软件包推送到 ci-artifact 分支。
 # 用法: publish-branch.sh <产物根目录> <分支名> <仓库全名>
-#
-# 输入目录同时支持多个 target（上游 next/v4.0 的 zte/zx279133 与
-# zx279131/generic）：
-#   <产物根目录>/images/<board>/<subtarget>/...        collect-images.sh 的产物（仅复制固件与元数据；
-#                                                        SDK/ImageBuilder/工具链的 .tar.zst 只随 Release 发布）
-#   <产物根目录>/packages/<board>/<subtarget>/...       pack-packages.sh 的产物
-#     ├── packages/                                  Target 软件包（非 kmod 的 .apk）+ 索引
-#     ├── kmods/<内核版本>-<发布号>-<vermagic>/       内核模块 + 索引
-#     └── build-meta.env                             ZWRT_TARGET/KVER/KREL/VERMAGIC
-#
-# 分支目录布局完全对齐 immortalwrt 官方软件仓库：
-#
-#   targets/<目标>/<子目标>/
-#   ├── <固件镜像>                       squashfs-sysupgrade.bin / initramfs.itb / profiles.json 等
-#   ├── packages/                        Target 软件包（非 kmod 的 .apk）+ packages.adb
-#   └── kmods/<内核版本>-<发布号>-<vermagic>/
-#       ├── kmod-*.apk
-#       └── packages.adb
-#
-# 与官方一致之处：kmods 子目录名由内核版本、发布号与 vermagic 三段拼成，
-# 因为 kmod 只能安装到 vermagic 完全一致的内核上。每个 target 的 vermagic
-# 不同，kmods 目录必须按 target 分别放置。
 set -euo pipefail
 
-# CI 之外（本地复现）没有 GITHUB_OUTPUT，直接引用会让 set -u 报错中断。
+# 本地运行时没有 GITHUB_OUTPUT，写入 /dev/null 避免 set -u 报错。
 OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 
 SRC="$(cd "${1:?用法: publish-branch.sh <产物根目录> <分支名> <仓库全名>}" && pwd)"
@@ -42,7 +19,7 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# 分支只承载产物，用独立仓库历史，避免污染 main 的提交记录
+# 分支只承载产物，使用独立的仓库历史。
 cd "$WORK"
 git init -q -b "$BRANCH"
 git config user.name  "ZWRT CI"
@@ -70,9 +47,7 @@ for rel in "${TARGETS[@]}"; do
   TARGET_DIR="targets/$rel"
   mkdir -p "$TARGET_DIR/packages" "$TARGET_DIR/kmods/$KMOD_DIR"
 
-  # 固件镜像与元数据直接放在 targets/<目标>/<子目标>/ 下。
-  # SDK、ImageBuilder 与独立工具链归档不属于软件源布局且体积大，
-  # 只作为 Gitea Release 附件发布，不写入每个 ci-artifact 分支。
+  # SDK、ImageBuilder 与工具链的 .tar.zst 不进入软件源，仅随 Release 发布。
   find "$SRC/images/$rel" -maxdepth 1 -type f ! -name '*.tar.zst' \
     -exec cp -a {} "$TARGET_DIR/" \;
   cp -a "$pdir/packages/." "$TARGET_DIR/packages/"
@@ -82,7 +57,7 @@ for rel in "${TARGETS[@]}"; do
     cp -a "$pdir/public-key.pem" "$TARGET_DIR/"
   fi
 
-  # 索引缺失不阻断发布，只告警：包仍可按文件名直接取用
+  # 索引缺失只告警，不阻断发布。
   for d in "$TARGET_DIR/packages" "$TARGET_DIR/kmods/$KMOD_DIR"; do
     [ -f "$d/packages.adb" ] || echo "::warning::$d 缺少 packages.adb"
     [ -f "$d/index.json" ]   || echo "::warning::$d 缺少 index.json"
@@ -90,7 +65,7 @@ for rel in "${TARGETS[@]}"; do
   echo "$rel: 固件 $(find "$TARGET_DIR" -maxdepth 1 -type f | wc -l) 个，包目录 $(find "$TARGET_DIR/packages" -type f | wc -l) 个，kmod $(find "$TARGET_DIR/kmods/$KMOD_DIR" -type f | wc -l) 个"
 done
 
-# 校验和覆盖全部产物文件；排除 .git 与自身，避免自引用
+# 计算产物校验和，排除 .git 与 sha256sums.txt 自身。
 find . -path ./.git -prune -o -type f ! -name sha256sums.txt -print0 \
   | sort -z | xargs -0 sha256sum > sha256sums.txt
 
@@ -120,7 +95,6 @@ find . -path ./.git -prune -o -type f ! -name sha256sums.txt -print0 \
 git add -A
 git commit -q -m "ci: $BRANCH"
 
-# 默认推送到当前 Gitea 实例的同名仓库；回归测试可用 ZWRT_PUSH_URL 指向本地裸仓库。
 if [ -n "${ZWRT_PUSH_URL:-}" ]; then
   PUSH_URL="$ZWRT_PUSH_URL"
 else
@@ -136,8 +110,7 @@ else
   fi
   PUSH_URL="${SERVER}/${REPO}.git"
 
-  # git 通过 GIT_ASKPASS 取用户名与令牌，令牌不会进入推送 URL、命令行参数、
-  # 仓库配置或日志。脚本位于本次临时目录，随 EXIT trap 一并删除。
+  # 通过 GIT_ASKPASS 提供令牌，避免令牌进入推送 URL、命令行、仓库配置或日志。
   ASKPASS="$WORK/git-askpass.sh"
   cat > "$ASKPASS" <<'EOF'
 #!/bin/sh

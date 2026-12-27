@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 把仓库固定的固件发布验签公钥铺进 ZWRT 源码树的 fwupdate 包，供镜像内嵌。
-#
-# 仅公钥进入源码树与固件；对应私钥只保存在本地 .keys/ 或 CI Secret 中。
-# 用法：install-firmware-signing-key.sh <ZWRT 源码目录>
+# 把仓库固定的固件验签公钥安装到 ZWRT 源码树的 fwupdate 包中。
+# 用法: install-firmware-signing-key.sh <ZWRT 源码目录>
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

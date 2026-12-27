@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 多 target 产物回归测试：只构造合成文件，验证 compose-release 的元数据隔离，
-# 以及 publish-branch 按 target 写入 ci-artifact 分支布局。不访问网络。
+# 多目标产物回归：用合成产物和本地裸仓验证 collect-images 的产物收集、
+# compose-release 的多目标展平/去重，以及 publish-branch 的 ci-artifact 分支布局。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,7 +26,7 @@ make_target() {
   printf 'apk-%s\n' "$tag" > "$pkg/packages/base-files-test.apk"
   printf 'kmod-%s\n' "$tag" > "$pkg/kmods/$kver-1-$verm/kmod-test.apk"
   printf 'idx-%s\n' "$tag" > "$pkg/packages/packages.adb"
-  # 原始包目录里的同名清单不是 Release 附件，不能参与展平或触发重名冲突。
+  # 原始包目录的 Packages.manifest 不是 Release 附件，不参与展平或重名冲突判断。
   printf 'raw-packages-manifest-%s\n' "$tag" > "$pkg/packages/Packages.manifest"
   printf 'raw-kmods-manifest-%s\n' "$tag" > "$pkg/kmods/$kver-1-$verm/Packages.manifest"
   printf '{"version":2}\n' > "$pkg/packages/index.json"
@@ -46,7 +46,7 @@ EOF
 
 make_target zte zx279133 zte-zx279133 7.3.9 aaa111 primary
 make_target zx279131 generic zx279131-generic 7.3.9 bbb222 secondary
-# 同一个公钥在两份 target 产物里内容一致，展平时应去重而不是报冲突。
+# 两个 target 的 public-key.pem 内容相同，展平时应去重而不报冲突。
 printf 'PUBLIC KEY shared\n' > "$ASSETS/packages/zte/zx279133/public-key.pem"
 printf 'PUBLIC KEY shared\n' > "$ASSETS/packages/zx279131/generic/public-key.pem"
 

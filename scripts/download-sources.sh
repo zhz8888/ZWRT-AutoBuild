@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
-# 预下载编译所需的源码包。
-#
+# 预下载编译所需的源码包；下载失败只告警。
 # 用法: download-sources.sh <ZWRT 源码目录>
-#
-# 下载失败本身不致命：make world 会在编到该包时按需重试。但失败清单必须
-# 打出来，否则问题要等到几十分钟后才在编译阶段暴露，且日志里只有一行
-# 与真正原因相距很远的 "missing dependencies"。
-#
-# 工作流默认设置 RAW_GITHUB_PROXY；脚本保留可选开关，直连正常时无需镜像。
-#
-# 环境变量:
-#   RAW_GITHUB_PROXY   形如 https://gh-proxy.com/ 的前缀。设置后，失败项若
-#                      声明了 raw.githubusercontent.com 的源，会经该前缀
-#                      重试一次。留空则不做回退。
 set -uo pipefail
 
 ROOT="$(cd "${1:?用法: download-sources.sh <ZWRT 源码目录>}" && pwd)"
@@ -22,8 +10,7 @@ LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 
 MAKE_DL_ARGS=(-j"$(nproc)")
-# 与 build.sh 相同：覆盖 .config 中空的 CONFIG_DOWNLOAD_TOOL_CUSTOM，
-# 让预下载也使用 DOWNLOAD_TOOL_CUSTOM 指定的镜像下载工具。
+# 与 build.sh 一致：用 DOWNLOAD_TOOL_CUSTOM 覆盖 .config 中的空配置。
 if [ -n "${DOWNLOAD_TOOL_CUSTOM:-}" ]; then
   MAKE_DL_ARGS+=("CONFIG_DOWNLOAD_TOOL_CUSTOM=$DOWNLOAD_TOOL_CUSTOM")
 fi
@@ -38,7 +25,6 @@ if run_download; then
   exit 0
 fi
 
-# make download 的失败行形如 "ERROR: package/xxx failed to build."
 failed=$(grep -oE 'package/[A-Za-z0-9_.+/-]+ failed to build' "$LOG" \
   | sed 's/ failed to build//' | sort -u)
 
@@ -61,8 +47,7 @@ if [ -z "${RAW_GITHUB_PROXY:-}" ]; then
   exit 0
 fi
 
-# 只对声明了 raw.githubusercontent.com 的失败包做镜像重试。
-# 逐包重跑 download 而非整树重来，避免已成功的包再走一遍网络。
+# 仅对声明 raw.githubusercontent.com 源的失败包逐包重试，避免已成功项重走网络。
 echo "尝试经镜像 ${RAW_GITHUB_PROXY} 重试"
 retried=0
 for pkg in $failed; do
@@ -79,7 +64,6 @@ if [ "$retried" -eq 0 ]; then
   exit 0
 fi
 
-# 重试后再确认一次：失败项里仍有下载不了的包就明确报出来
 if run_download; then
   echo "经镜像重试后，全部源码包下载完成"
 else

@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# 为当前作业的全局 Git 配置启用 GitHub 加速，由工作流在访问 GitHub 上游前调用。
-#
-# 环境变量:
-#   RAW_GITHUB_PROXY  必须是 https://gh-proxy.com/（末尾斜杠可省略）。
+# 为当前作业的全局 Git 配置启用 gh-proxy.com 的 GitHub 加速。
 set -euo pipefail
 
 PROXY="${RAW_GITHUB_PROXY:-https://gh-proxy.com/}"

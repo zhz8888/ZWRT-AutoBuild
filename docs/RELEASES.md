@@ -4,8 +4,9 @@
 `ci-artifact/<北京时间>` 分支（固件 + 原始 `.apk`）。
 
 每个 target 单独编译、单独打包；镜像与包数量随上游机型与 feeds 变化，构建摘要与
-`BUILD-INFO.md` 会记录实际数字。上游 next（v4.0）当前扫描到 32 款机型（两个 target），
-其中部分机型只有 initramfs。签名、验签与密钥管理不在本文展开，见
+`BUILD-INFO.md` 会记录实际数字。上游 next（v4.0）在两个 target 中声明 36 款机型
+（`zte/zx279133` 32 款，另一 target 4 款），其中 1 款暂时停建，实际进入构建矩阵 35 款，
+部分机型只有 initramfs。签名、验签与密钥管理不在本文展开，见
 [签名与验签](SIGNING.md)。
 
 ---
@@ -66,8 +67,8 @@ zwrt-kmods-<目标ID>-*.tar.gz
 
 ```text
 targets/<board>/<subtarget>/                     # 如 zte/zx279133、zx279131/generic
-├── zwrt-v4.0-<日期>-<短哈希>-<机型>-squashfs-sysupgrade.bin
-├── zwrt-v4.0-<日期>-<短哈希>-<机型>-initramfs.itb
+├── zwrt-v4.0-<日期>-<短哈希>-<上游版本代码>-<机型>-squashfs-sysupgrade.bin
+├── zwrt-v4.0-<日期>-<短哈希>-<上游版本代码>-<机型>-initramfs.itb
 ├── *.manifest
 ├── profiles.json
 ├── config.buildinfo / feeds.buildinfo / version.buildinfo
@@ -81,6 +82,12 @@ targets/<board>/<subtarget>/                     # 如 zte/zx279133、zx279131/g
     ├── packages.adb
     └── index.json
 ```
+
+CI 在浅克隆中构建，上游 `REVISION` 通常为 `r0-<短哈希>`，因此实际文件名如
+`zwrt-v4.0-20261227-235d0a4-r0-235d0a4-zte-zx279133-zte_f7005tv3-squashfs-sysupgrade.bin`：
+`v4.0-20261227-235d0a4` 来自本仓库写入的 `CONFIG_VERSION_NUMBER`，`r0-235d0a4` 来自
+上游 `REVISION`（`CONFIG_VERSION_CODE` 为空时默认取它，并因 `CONFIG_VERSION_CODE_FILENAMES=y`
+进入文件名）。两段短哈希来自同一个提交。完整克隆下 `r<N>` 的计数可能不同，以 `version.buildinfo` 为准。
 
 每个包目录带两份索引，用途不同：
 
@@ -122,79 +129,95 @@ targets/<board>/<subtarget>/                     # 如 zte/zx279133、zx279131/g
 
 ## 四、固件内部版本号
 
-固件里显示的版本是 `ZWRT v4.0 <YYYYMMDD> <短哈希>`（上游 next 主线为 ZWRT v4.0），例如：
-
-```text
-ZWRT v4.0 20261221 44bd614
-```
-
-- 日期同样是**北京时间**，与发布标签同一天，跨日时不会出现「标签 12-21、版本 12-20」
-- 短哈希取 `ZWRT_SHA_SHORT` 的前 7 位（git 标准的短哈希长度）
-- 取不到短哈希时 `gen-config.py` 直接报错退出，不会产出无标识的固件
-
-写入路径：`gen-config.py` 把版本拆成两段写进 `.config`——
+本仓库通过 `gen-config.py` 向 `.config` 写入两个版本字段：
 
 ```text
 CONFIG_VERSION_DIST="ZWRT"
-CONFIG_VERSION_NUMBER="v4.0 20261221 44bd614"
+CONFIG_VERSION_NUMBER="v4.0 <北京时间 YYYYMMDD> <7 位短哈希>"
 ```
 
-`include/version.mk` 的 `VERSION_SED_SCRIPT` 再把 `%D`/`%V` 替换进 base-files 的
-`/etc/openwrt_release`、`/etc/openwrt_version`、`/usr/lib/os-release` 与
-`/etc/banner`。因此**不需要改 ZWRT 源码或加补丁**。上游 next 的 `include/version.mk`
-默认仍回落到 `25.12-SNAPSHOT`，所以必须由本仓库显式配置版本号。
+例如实际构建产物中为 `CONFIG_VERSION_DIST="ZWRT"`、`CONFIG_VERSION_NUMBER="v4.0 20261227 235d0a4"`。
+日期与发布标签同一天（北京时间）；短哈希取 `ZWRT_SHA_SHORT` 的前 7 位，取不到时
+`gen-config.py` 直接报错退出。
 
-设备端新版 `fwupdate` 同时解析 `v4.0 <日期> <哈希>` 与旧 `Weekly <日期> <哈希>`
-格式，镜像名兼容 `zwrt-v4.0-...` 与旧 `zwrt-weekly-...`。**旧 Weekly 固件内置的旧版 fwupdate 只认 Weekly 格式**，无法在线升级到 v4.0 发布；需要先用宿主机验签后一次性
-手动刷入带本改动的 v4.0 固件，之后的在线更新才走新格式。
+构建系统另外默认 `CONFIG_VERSION_CODE=""`、`CONFIG_VERSION_FILENAMES=y`、
+`CONFIG_VERSION_CODE_FILENAMES=y`。`include/version.mk` 在 `CONFIG_VERSION_CODE` 为空时
+令 `VERSION_CODE` 等于上游 `REVISION`；CI 的浅克隆经 `scripts/getver.sh` 算出的
+`REVISION` 通常形如 `r0-<同一提交的短哈希>`，完整克隆下的 `r<N>` 计数可能不同。
+`REVISION` 同时写入 `DISTRIB_REVISION`、`version.buildinfo` 等字段。
 
-### 为什么必须拆成两段
+### 系统内实际字段
 
-`sr1010-mkfw.py` 的固件头 `H_VERSION` 只有 32 字节，`put_str()` 在 `len >= 32` 时
-直接 `sys.exit`，**不截断**。而 mkfw 收到的 `-v` 参数是
-`"$(VERSION_DIST) $(VERSION_NUMBER)"`（见 `target/linux/zte/image/Makefile`），
-两段加空格合起来必须短于 32 字节。
+以下为最新实际产物（2026-12-27 构建，上游短哈希 `235d0a4`）解包核对的结果：
 
-上游默认 `VERSION_DIST=ImmortalWrt`（12 字节）。如果 `VERSION_NUMBER` 再带上
-`ZWRT` 前缀写成 `ZWRT v4.0 <日期> <哈希>`，合起来远超 32 字节，打包 SR1010 镜像时
-直接报 `value too long for 0x20-byte field`。更麻烦的是顶层 make 只打一句
-`ERROR: target/linux failed to build.`，真实原因被吞掉——这个坑踩了两次。
+| 位置 | 模板/变量 | 实际值示例 |
+| :--- | :--- | :--- |
+| `DISTRIB_ID` | `%D` | `ZWRT` |
+| `DISTRIB_RELEASE` | `%V` | `v4.0 20261227 235d0a4` |
+| `DISTRIB_REVISION` | `%R` | `r0-235d0a4` |
+| `DISTRIB_DESCRIPTION` | `%D %V %C` | `ZWRT v4.0 20261227 235d0a4 r0-235d0a4` |
+| `/etc/openwrt_version` | `%C`（默认取 `REVISION`） | `r0-235d0a4` |
+| `/etc/banner` 版本行 | `%D %V, %C` | `ZWRT v4.0 20261227 235d0a4, r0-235d0a4` |
+| `/usr/lib/os-release` `PRETTY_NAME` | `%D %V` | `ZWRT v4.0 20261227 235d0a4` |
+| `/usr/lib/os-release` `VERSION_ID` | `%v` | `v4.0_20261227_235d0a4` |
+| `/usr/lib/os-release` `OPENWRT_RELEASE` | `%D %V %C` | `ZWRT v4.0 20261227 235d0a4 r0-235d0a4` |
+| `/usr/lib/os-release` `BUILD_ID` | `%R` | `r0-235d0a4` |
+| `fwupdate status` 读取的 `DISTRIB_RELEASE` | `%V` | `v4.0 20261227 235d0a4` |
 
-拆成 `DIST=ZWRT` + `NUMBER=v4.0 <日期> <7位哈希>` 后：
+因此发布版本本体是 `ZWRT v4.0 <YYYYMMDD> <7位短哈希>`，而 LuCI 固件版本与登录横幅使用的
+`DISTRIB_DESCRIPTION` / `%D %V %C` 还附带 `%C`（默认是上游 `REVISION`），当前会显示两段来自
+同一提交的短哈希。`profiles.json` 同样记录 `version_number="v4.0 20261227 235d0a4"` 与
+`version_code="r0-235d0a4"`；镜像文件名中的两段短哈希也分别来自这两个字段。
 
-| 位置 | 内容 |
-| :--- | :--- |
-| 固件头（32 字节限制） | `ZWRT v4.0 20261221 44bd614`（26 字节） |
-| `/etc/openwrt_version` | 上游修订号（`%C`） |
-| `DISTRIB_DESCRIPTION` | `ZWRT v4.0 20261221 44bd614 <上游修订号>` |
-| `/usr/lib/os-release` `PRETTY_NAME` | `ZWRT v4.0 20261221 44bd614` |
+`include/version.mk` 的 `VERSION_SED_SCRIPT` 把上述占位符替换进 base-files 的
+`/etc/openwrt_release`、`/etc/openwrt_version`、`/usr/lib/os-release`、`/etc/banner` 与
+`/etc/device_info`。因此不需要改 ZWRT 源码模板。上游 `include/version.mk` 的默认版本号
+仍会回落到 `25.12-SNAPSHOT`，所以必须由本仓库显式写入 `CONFIG_VERSION_*`。
 
-`DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，正好得到完整形式。
+设备端新版 `fwupdate` 解析 `DISTRIB_RELEASE` 与签名 `profiles.json` 的 `version_number`，
+接受 `v4.0 <日期> <哈希>`，同时兼容旧固件的 `Weekly <日期> <哈希>`。**旧 Weekly 固件内置的
+旧版 fwupdate 只认旧格式**，无法在线升级到 v4.0 发布，需先用宿主机验签后一次性手动刷入
+带本仓库 fwupdate 改造的 v4.0 固件。
+
+### 为什么拆成两段
+
+`sr1010-mkfw.py` 的固件头 `H_VERSION` 只有 32 字节，`put_str()` 在 `len >= 32` 时直接
+`sys.exit`，不会截断。打包 SR1010 时 mkfw 收到的 `-v` 参数是
+`"$(VERSION_DIST) $(VERSION_NUMBER)"`（见 `target/linux/zte/image/Makefile`），两段加空格
+合起来必须短于 32 字节。
+
+上游默认 `VERSION_DIST=ImmortalWrt`（12 字节）。如果把 `VERSION_DIST` 留作默认值并把
+`VERSION_NUMBER` 写成 `ZWRT v4.0 <日期> <哈希>`，合起来会远超 32 字节，打包 SR1010 镜像时
+mkfw 报字段超长，顶层 make 只输出 `ERROR: target/linux failed to build.`。拆成
+`DIST="ZWRT"` + `NUMBER="v4.0 <日期> <7位哈希>"` 后，固件头为
+`ZWRT v4.0 20261227 235d0a4`，共 26 字节；`DISTRIB_DESCRIPTION`、横幅等其它位置则在
+运行时再拼接 `%C`，不受此固件头长度限制。
 
 ### 必须同时开的两个开关
 
-`VERSION_DIST`/`VERSION_NUMBER` 位于 `package/base-files/image-config.in`
-的 `if VERSIONOPT` 块内，而 `VERSIONOPT` 又依赖 `IMAGEOPT`，两者默认都是 `n`
-（见 `scripts/package-metadata.pl`）。少开任一个，`make defconfig` 都会认为
-该符号不可见、把值丢掉，固件静默回落到上游默认的 `25.12-SNAPSHOT`——不报错，
-只是版本号不对。
+`CONFIG_VERSION_DIST`、`CONFIG_VERSION_NUMBER` 位于 `package/base-files/image-config.in` 的
+`if VERSIONOPT` 块内，而 `VERSIONOPT` 依赖 `IMAGEOPT`，两者默认都是 `n`。少开任一个，
+`make defconfig` 都会把版本配置丢掉，固件回落到上游默认的 `25.12-SNAPSHOT`。
 
-`validate-config.sh` 对 `IMAGEOPT`、`VERSIONOPT`、`VERSION_DIST`、
-`VERSION_NUMBER` 四项都做校验（版本号必须是 `v4.0 <YYYYMMDD> <短哈希>`），
-并额外检查 `DIST + 空格 + NUMBER` 是否 < 32 字节。
+`validate-config.sh` 在 `defconfig` 后校验 `CONFIG_IMAGEOPT=y`、`CONFIG_VERSIONOPT=y`、
+`CONFIG_VERSION_DIST="ZWRT"`、`CONFIG_VERSION_NUMBER` 符合 `v4.0 <YYYYMMDD> <短哈希>`，
+并检查 `DIST + 空格 + NUMBER` 的字节数小于 32。
 
 ### 在设备上查看版本
 
 ```sh
-cat /etc/openwrt_version          # 上游修订号（%C）
+cat /etc/openwrt_version
+# r0-235d0a4
+
 . /etc/openwrt_release; echo "$DISTRIB_RELEASE"
-# v4.0 20261221 44bd614
+# v4.0 20261227 235d0a4
+
 . /etc/openwrt_release; echo "$DISTRIB_DESCRIPTION"
-# ZWRT v4.0 20261221 44bd614 <上游修订号>
-cat /usr/lib/os-release | grep PRETTY_NAME
-# PRETTY_NAME="ZWRT v4.0 20261221 44bd614"
+# ZWRT v4.0 20261227 235d0a4 r0-235d0a4
+
+grep '^PRETTY_NAME=' /usr/lib/os-release
+# PRETTY_NAME="ZWRT v4.0 20261227 235d0a4"
 ```
 
-`DISTRIB_DESCRIPTION` 是 `%D %V %C` 的拼接，所以后面会跟上上游的修订号 `%C`
-（`REVISION`，由 `scripts/getver.sh` 从源码树算出）。`/etc/openwrt_version`
-只有这个修订号，不含版本串——上游模板里它就是 `%C`。
+LuCI 的系统固件版本取自 `/etc/openwrt_release` 的 `DISTRIB_DESCRIPTION`；`/etc/openwrt_version`
+只保存 `%C`，不含 `v4.0` 前缀。

@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# 将 Ubuntu 官方 apt 软件源切换到中科大镜像（https://mirrors.ustc.edu.cn/ubuntu/）。
-#
-# 同时兼容 Ubuntu 24.04 起的 deb822 布局（/etc/apt/sources.list.d/ubuntu.sources）
-# 与传统 /etc/apt/sources.list；已切换到中科大的文件保持不变，可重复执行。
-#
-# 环境变量:
-#   ZWRT_APT_ROOT  可选，仅测试用：将系统根目录替换为临时目录，不修改真实 /etc。
+# 将 Ubuntu 官方 apt 软件源切换到中科大镜像。
+# 兼容 deb822 与传统 sources.list，可重复执行。
 set -euo pipefail
 
 ROOT="${ZWRT_APT_ROOT:-}"
@@ -23,7 +18,7 @@ rewrite_file() {
   [ -f "$file" ] || return 0
   local before after
   before="$(sha256sum "$file" | cut -d' ' -f1)"
-  # 只改写 Ubuntu 官方 archive/security 主机名（含 us. 等子域），保留协议、路径与选项。
+  # 只替换 Ubuntu 官方 archive/security 主机名（含子域），保留协议、路径与选项。
   "${SUDO[@]}" sed -E -i \
     -e "s@//([^/ ]+\.)?archive\.ubuntu\.com/ubuntu@//${MIRROR_HOST}/ubuntu@g" \
     -e "s@//([^/ ]+\.)?security\.ubuntu\.com/ubuntu@//${MIRROR_HOST}/ubuntu@g" \
@@ -38,7 +33,6 @@ rewrite_file() {
 rewrite_file "$ROOT/etc/apt/sources.list.d/ubuntu.sources"
 rewrite_file "$ROOT/etc/apt/sources.list"
 
-# 检查仍处于启用状态的 Ubuntu 官方源；全部使用中科大或其他国内镜像时无需改动。
 leftover=0
 for file in "$ROOT/etc/apt/sources.list.d/ubuntu.sources" "$ROOT/etc/apt/sources.list"; do
   [ -f "$file" ] || continue

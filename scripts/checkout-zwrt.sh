@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
 # 从 GitHub 浅克隆指定提交的 ZWRT 上游源码。
-#
 # 用法: checkout-zwrt.sh <目标目录> <提交或引用>
-#
-# 环境变量:
-#   ZWRT_REPOSITORY   上游仓库全名，默认 fxfall/ZWRT
-#   ZWRT_REPO_URL     可选，直接覆盖上游 Git URL（本地测试或自建镜像用）
-#   ZWRT_GIT_RETRIES  网络失败时的总尝试次数，默认 4
-#   ZWRT_GIT_RETRY_DELAY  首次重试等待秒数，之后线性递增，默认 15
-#
-# Gitea Actions 的 actions/checkout 无法跨实例检出 GitHub 上游，这里调用系统 Git。
 set -euo pipefail
 
 DEST_ARG="${1:?用法: checkout-zwrt.sh <目标目录> <提交或引用>}"

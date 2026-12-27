@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # T60G 暂时停建回归：用合成的最小上游 image 目录调用 gen-config.py，
-# 不访问网络、不执行真实编译。验证停建贯穿矩阵、配置、包列表与手动输入。
+# 验证停建贯穿构建矩阵、.config、per-device 包列表与手动点名。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -70,10 +70,8 @@ work = Path(sys.argv[1])
 paused = sys.argv[2]
 others = sys.argv[3:]
 
-# 全量矩阵仍应包含两个 target（每个 target 都还有可构建机型）。
 entries = json.loads((work / "matrix.json").read_text())["include"]
 assert [e["target"] for e in entries] == ["zte/zx279133", "zx279131/generic"], entries
-# 只有停建机型的 target 必须被跳过。
 entries2 = json.loads((work / "matrix-only-paused.json").read_text())["include"]
 assert [e["target"] for e in entries2] == ["zte/zx279133"], entries2
 
@@ -94,7 +92,6 @@ assert "ZWRT_DEVICES=" + " ".join(others) in env, env
 assert "ZWRT_DEVICES_ALL=" + " ".join(others) in env, env
 assert not any(paused in l for l in env), "停建机型不能进入 GITHUB_ENV 输出"
 
-# 其他 target 的原有全量配置语义保持不变。
 zte = (work / "zte-full.config").read_text().splitlines()
 assert "CONFIG_TARGET_ALL_PROFILES=y" in zte
 assert "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7606v6=y" in zte

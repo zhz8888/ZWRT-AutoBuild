@@ -7,7 +7,7 @@
 
 每次构建都从零全量进行：不使用任何跨次缓存，也不复用上次的源码树、工具链、SDK 或源码包；
 每个 target 由单个 `build` job 跑完整 `make world`。本文说明触发方式、全量构建范围、提交固化、
-作业结构及构建退出码。签名与发布产物格式分别见 [签名与验签](SIGNING.md) 和
+作业结构及构建结果码。签名与发布产物格式分别见 [签名与验签](SIGNING.md) 和
 [发布产物与版本](RELEASES.md)。
 
 ---
@@ -121,21 +121,33 @@ feeds，[`download-sources.sh`](../scripts/download-sources.sh) 在空的 `zwrt/
 发布步骤合并在一个 job 里：两件事都要下载同一批 artifact、读同一批 `build-meta.env`，
 拆开等于把相同的准备重复一遍，摘要也会各写一半。
 
+`publish` 先执行 `cp -al assets release-assets`，在硬链接副本上展平、生成校验和并签名；
+随后从原件 `assets` 生成 `staging` 并推送分支。硬链接只新增目录项，不复制大文件内容，
+`compose-release.sh` 的 `mv` 也只调整 `release-assets` 中的目录项，因此原件的硬链接不受影响。
+Release 发布失败时仍可用 `assets` 继续发布分支；任务摘要中的 `images` 分支文件数会排除
+只随 Release 发布的 `.tar.zst` 归档。
+
+手动输入的 `release_tag` 经环境变量 `RELEASE_TAG_INPUT` 传入发布步骤，并由脚本校验为
+字母、数字、点、下划线、斜杠和短横线组成的标签；`ref` 只经 `resolve-commit.sh` 解析，
+不会直接拼进 shell 命令。
+
 ---
 
-## 四、构建退出码
+## 四、构建结果与输出码
 
-[`build.sh`](../scripts/build.sh) 用退出码区分三种结果，工作流据此决定是否继续：
+[`build.sh`](../scripts/build.sh) 把结果写入 Actions 输出文件 `GITHUB_OUTPUT` 的 `rc` 字段；
+脚本进程退出码只有 0 和 1。工作流根据 `rc` 与步骤结果决定后续行为：
 
-| 码 | 含义 | 工作流行为 |
-| :---: | :--- | :--- |
-| 0 | 完全成功 | 继续发布 |
-| 1 | 关键产物缺失（无固件镜像、内核包、SDK、ImageBuilder 或独立工具链归档之一） | 该 target 构建失败，不进入发布 |
-| 2 | 部分可选软件包失败，但镜像、内核与全部构建工具归档已产出 | 继续发布，标记 warning |
+| `GITHUB_OUTPUT` 的 `rc` | 含义 | 脚本进程退出码 | 工作流行为 |
+| :---: | :--- | :---: | :--- |
+| 0 | 完全成功 | 0 | 继续发布 |
+| 1 | 关键产物缺失（无固件镜像、内核包、SDK、ImageBuilder 或独立工具链归档之一） | 1 | 该 target 构建失败，不进入发布；诊断步骤在构建步骤失败时运行 |
+| 2 | 部分可选软件包失败，但镜像、内核与全部构建工具归档已产出 | 0 | 步骤仍成功并标记 warning，继续发布；不触发失败诊断 |
 
 区分 1 与 2 是有意的：feeds 里相当一批包在较新工具链上本就编不过，与 ZTE 光猫无关；
 但内核、镜像或任一构建工具归档缺失意味着本次全量构建不完整，必须让工作流红掉，
-而不是靠 warning 静默过去。
+而不是靠 warning 静默过去。`diagnose-kernel.sh` 的条件是 `failure() && steps.build.outcome == 'failure'`，
+只在构建步骤失败（通常为 `rc=1`）时运行，`rc=2` 不会触发。
 
 ---
 
@@ -183,3 +195,32 @@ feeds，[`download-sources.sh`](../scripts/download-sources.sh) 在空的 `zwrt/
 
 `.gitea/workflows/zwrt-autobuild.yml` 只负责调用这些脚本；本地调试时可单独执行同一份
 脚本，步骤与验收标准见 [本地构建指南](LOCAL-BUILD.md)。
+
+---
+
+## 六、工作流环境与镜像配置
+
+工作流级环境变量集中写在 [`.gitea/workflows/zwrt-autobuild.yml`](../.gitea/workflows/zwrt-autobuild.yml)
+的 `env` 中，用途如下：
+
+| 配置 | 用途 |
+| :--- | :--- |
+| `ZWRT_REPOSITORY`、`ZWRT_REF` | 上游仓库与默认引用；`ref` 未指定时使用 `next` |
+| `FORCE_UNSAFE_CONFIGURE="1"` | 允许以 root 运行 GNU tar 的 configure |
+| `RAW_GITHUB_PROXY`、`DOWNLOAD_MIRROR` | GitHub 文件代理与 OpenWrt `download.pl` 的源码镜像 |
+| `GOPROXY`、`GOSUMDB`、`NPM_CONFIG_REGISTRY`、`YARN_REGISTRY`、`PIP_INDEX_URL`、`PIP_TRUSTED_HOST` | Go、Node.js、Python 依赖的国内镜像 |
+| `EXTRA_PACKAGES` | 传给配置生成脚本的固定追加包清单，具体包见 [软件包选择与镜像定制](PACKAGE-SELECTION.md) |
+| `AURORA_THEME_REPO` / `AURORA_THEME_REF`、`AURORA_CONFIG_REPO` / `AURORA_CONFIG_REF`、`LUCKY_REPO` / `LUCKY_REF` | 三个外部仓库地址及其固定提交；`prepare-tree.sh` 按此拉取，保证同一 ZWRT 提交得到一致外部源码 |
+
+各作业的环境变量与步骤职责：
+
+- `prepare` 解析提交与北京时间日期，并检出上游扫描机型定义；不执行编译。
+- `build` 设置 `ZWRT_SHA`、`ZWRT_SHA_SHORT`、`ZWRT_REF_RESOLVED` 与 `DOWNLOAD_TOOL_CUSTOM`；
+  依次清理残留、检出仓库与上游、配置 apk 索引私钥、安装宿主依赖与预编译 BPF 工具链、准备
+  feeds 与主题、应用补丁、安装固件验签公钥、生成并校验 `.config`、预下载源码、执行
+  `make world`、收集归档、打包软件包并上传 artifact。编译失败时额外运行内核诊断步骤，
+  该步骤不改变构建结论。各脚本的具体参数见 [构建与发布脚本参考](SCRIPTS.md)。
+- `publish` 设置 `ZWRT_SHA`、`ZWRT_SHA_SHORT`，使用 `secrets.GITEA_TOKEN` 访问 Gitea API
+  与推送分支、使用 `secrets.APK_SIGN_KEY` 仅用于构建作业的 apk 索引签名、使用
+  `secrets.FIRMWARE_SIGN_KEY` 签名发布清单。准备 usign 的步骤每次以 `FORCE=1`
+  重新编译 usign。密钥的生成、轮换与验签边界见 [签名与验签](SIGNING.md)。

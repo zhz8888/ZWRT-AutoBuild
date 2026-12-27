@@ -1,16 +1,6 @@
 #!/usr/bin/env bash
-# 应用 ZWRT next（v4.0）源码树所需的本地修正补丁。
-#
+# 按文件名顺序对 ZWRT 源码树应用 scripts/patches/ 下的本地补丁。
 # 用法: apply-patches.sh <ZWRT 源码目录>
-#
-# 上游 next 已修复 master 时代的内核 7.3 kmod FILES/DEPENDS 缺陷和
-# distfeeds target 源问题，对应补丁已删除。当前保留三类：
-#   * fix-luci-missing-buildpackage.patch  13 个 luci 包缺 BuildPackage 调用
-#   * remove-luci-theme-design.patch       三处 DEVICE_PACKAGES 移除 design 主题
-#   * fix-fwupdate-verify-signed-releases.patch  fwupdate 签名验签（本仓库功能）
-#
-# 这里不改上游源码，只按顺序应用 scripts/patches/ 下的补丁；已应用则跳过，
-# 上游改动导致冲突则明确报错而非静默跳过。
 set -euo pipefail
 
 ROOT="$(cd "${1:?用法: apply-patches.sh <ZWRT 源码目录>}" && pwd)"
@@ -23,7 +13,7 @@ fi
 
 cd "$ROOT"
 
-# git apply 需要在 git 仓库里工作；检出方式变化时退回 patch 命令
+# git apply 需要位于 git 仓库，否则退回 patch 命令。
 if git rev-parse --git-dir >/dev/null 2>&1; then
   APPLY="git apply"
   CHECK="git apply --check"
@@ -50,8 +40,7 @@ for patch in "$PATCH_DIR"/*.patch; do
     continue
   fi
 
-  # 不能应用有两种可能：已经打过（正常），或上游改动导致冲突（需关注）。
-  # 用反向检查区分：能反向应用说明补丁已在树上。
+  # 正向检查失败时，用反向检查区分已应用与冲突。
   if $RCHECK "$patch" >/dev/null 2>&1; then
     echo "已存在，跳过: $name"
     skipped=$((skipped + 1))

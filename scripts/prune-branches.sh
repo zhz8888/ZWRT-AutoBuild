@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
 # 清理 ci-artifact 历史分支，只保留最近若干个。
-#
 # 用法: prune-branches.sh <仓库全名> <保留个数>
-#
-# 环境变量:
-#   GITEA_TOKEN    必填，Gitea 访问令牌；Actions 中由 secrets.GITEA_TOKEN 注入
-#   GITEA_API_URL  可选，Gitea API 根地址；未设置时回退到 GITHUB_API_URL
-#
-# 分支名形如 ci-artifact/YYYYMMDD-HHmmss，按名称倒序即按时间倒序，
-# 因此保留字典序最大的前 N 个，其余删除。
-# Gitea 的列表 API 每页最多 50 条，这里按页取全后再清理，不依赖 GitHub CLI。
 set -euo pipefail
 
 REPO="${1:?用法: prune-branches.sh <仓库全名> <保留个数>}"
@@ -84,6 +75,7 @@ PY
   fi
 done
 
+# 分支名含时间戳，按字典序倒序即保留最新的分支。
 mapfile -t branches < <(LC_ALL=C sort -r "$ALL")
 
 echo "现有 ci-artifact 分支 ${#branches[@]} 个，保留最近 $KEEP 个"

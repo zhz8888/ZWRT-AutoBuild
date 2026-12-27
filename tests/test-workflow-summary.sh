@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 工作流摘要回归：只读取 .gitea/workflows/zwrt-autobuild.yml 和合成的最小产物目录，
-# 不访问网络、不调用 Gitea API、不接触真实发布产物。验证每个作业「写入任务摘要」
-# 步骤的真实 run 脚本在替换 Actions 表达式后可被 bash 解析；再在桩目录上执行发布摘要，
-# 检查生成的 Markdown 内容、文件计数与退出码。
+# 工作流摘要回归：提取 .gitea/workflows/zwrt-autobuild.yml 中 build/publish 的摘要脚本，
+# 替换 Actions 表达式后校验语法，并在合成产物目录上执行发布摘要、检查 Markdown 内容与文件计数。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -94,7 +92,7 @@ printf 'KVER=7.3.10\n' > "$RUN/staging/packages/zte/zx279133/build-meta.env"
 printf 'KVER=7.3.10\n' > "$RUN/staging/packages/zx279131/generic/build-meta.env"
 printf 'pkg\n' > "$RUN/staging/packages/zte/zx279133/a.apk"
 printf 'pkg\n' > "$RUN/staging/packages/zx279131/generic/b.apk"
-# SDK、ImageBuilder 与工具链归档只随 Release 发布，不计入 ci-artifact 分支的 images 文件数。
+# SDK/ImageBuilder/工具链归档只随 Release 发布，不计入 ci-artifact 分支的 images 文件数。
 printf 'sdk\n' > "$RUN/staging/images/zte/zx279133/zwrt-sdk-zte-zx279133-test.tar.zst"
 printf 'ib\n' > "$RUN/staging/images/zx279131/generic/zwrt-imagebuilder-zx279131-generic-test.tar.zst"
 printf 'tc\n' > "$RUN/staging/images/zte/zx279133/zwrt-toolchain-zte-zx279133-test.tar.zst"
@@ -125,13 +123,11 @@ assert f"| 产物分支 | `{branch}` |" in lines, summary
 assert "| ZWRT 提交 | `dcf957a0c4ac58f89c193d1875f49a79512166b2` |" in lines, summary
 assert "| 构建目标 | `zte/zx279133 zx279131/generic ` |" in lines, summary
 assert "**Release 附件**（4 个）" in lines, summary
-# 附件列表只列发布文件，不包含说明文件 README.md。
 for name in ("firmware-a.bin", "firmware-b.bin", "sha256sums.txt", "sha256sums.txt.sig"):
     assert name in summary, f"摘要缺少附件 {name}:\n{summary}"
 assert "README.md" not in summary, summary
 assert "校验和：`sha256sums.txt`（2 项）" in lines, summary
 assert "固件发布签名：已生成并验证通过（`sha256sums.txt.sig`）" in lines, summary
-# 分支内容按文件计数：images 只算固件与元数据 2 个（不含 3 个 tar.zst 构建工具归档），packages 4 个。
 assert any(l.startswith("images") and l.split()[-2:] == ["2", "个文件"] for l in lines), summary
 assert any(l.startswith("packages") and l.split()[-2:] == ["4", "个文件"] for l in lines), summary
 print("ok - 发布摘要 Markdown 包含标签、分支、提交、构建目标、附件清单、计数与签名状态")

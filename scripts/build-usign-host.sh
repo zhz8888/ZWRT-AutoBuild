@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 在宿主机上编译 OpenWrt usign 的独立版本，供 CI 签名和用户验签使用。
-#
-# 用法：build-usign-host.sh <输出路径>
-# 输出文件已存在且可执行时直接复用；设置 FORCE=1 可强制重编。
+# 在宿主机编译 OpenWrt usign 独立版本，供 CI 签名和用户验签使用。
+# 用法: build-usign-host.sh <输出路径>
 set -euo pipefail
 
 OUT="${1:?用法: build-usign-host.sh <输出路径>}"
@@ -30,7 +28,7 @@ trap cleanup EXIT
 
 git init -q "$WORK/src"
 git -C "$WORK/src" remote add origin "$USIGN_REPO"
-# 上游 GitHub 仓库可能启用了协议限速，只拉取锁定提交所需对象。
+# 只拉取锁定提交所需对象，降低上游限速影响。
 git -C "$WORK/src" fetch -q --depth 1 origin "$USIGN_COMMIT"
 git -C "$WORK/src" checkout -q --detach FETCH_HEAD
 ACTUAL="$(git -C "$WORK/src" rev-parse HEAD)"
@@ -40,7 +38,7 @@ if [ "$ACTUAL" != "$USIGN_COMMIT" ]; then
 fi
 
 mkdir -p "$(dirname "$OUT")"
-# USE_LIBUBOX 不启用时使用源码自带的 base64.c，不依赖 OpenWrt libubox。
+# 不启用 USE_LIBUBOX，使用源码自带的 base64.c，不依赖 OpenWrt libubox。
 "$CC_BIN" -O2 -std=gnu99 -Wall -Werror -I"$WORK/src" \
   "$WORK/src/ed25519.c" "$WORK/src/edsign.c" "$WORK/src/f25519.c" \
   "$WORK/src/fprime.c" "$WORK/src/sha512.c" "$WORK/src/main.c" \

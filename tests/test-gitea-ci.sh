@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Gitea CI 迁移回归：离线验证工作流结构、上游浅克隆、Gitea Release 发布、
-# 附件上传失败回滚与 ci-artifact 分支清理。只访问本地回环 HTTP 桩，不访问真实 Gitea。
+# Gitea CI 迁移回归：离线验证工作流结构、上游检出/重试、下载与构建脚本、软件源/Git 加速配置、
+# Gitea Release 的创建/覆盖/回滚及 ci-artifact 分支清理；仅访问本地回环 HTTP 桩。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,7 +23,6 @@ stop_server() {
   fi
 }
 
-# start_server <名称> [初始状态文件] [注入失败的附件名]
 start_server() {
   local name="$1" state="${2:-}" fail_asset="${3:-}"
   local port_file="$WORK/$name.port" audit="$WORK/$name.audit.jsonl"
@@ -70,17 +69,15 @@ assert 'FORCE_UNSAFE_CONFIGURE: "1"' in text
 for mirror in ("GOPROXY: https://goproxy.cn,direct", "NPM_CONFIG_REGISTRY: https://registry.npmmirror.com",
                "PIP_INDEX_URL: https://mirrors.ustc.edu.cn/pypi/simple"):
     assert mirror in text, mirror
-# 自建仓库的检出保留 actions/checkout；上游扫描与全量构建由脚本直接获取。
+# 本仓库的检出保留 actions/checkout；上游扫描与全量构建由脚本直接获取。
 assert text.count("actions/checkout@v7") == 3
 assert text.count("scripts/checkout-zwrt.sh") == 2
 assert "github.com/fxfall/ZWRT" not in "\n".join(l for l in text.splitlines() if "runs-on" in l)
 assert "free-disk.sh" not in "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-# 三个作业检出本仓库后都要自行启用 gh-proxy.com。
 assert text.count("- name: 配置 GitHub 加速源与 Cargo 国内镜像") == 3
 assert text.count("bash repo/scripts/configure-github-proxy.sh") == 3
 assert text.count("bash repo/scripts/configure-cargo-mirror.sh") == 3
 
-# 取消独立的 SDK 作业与全部跨次缓存步骤，只保留一次从零全量构建。
 assert "build-sdk" not in text
 assert "actions/cache" not in text
 for forbidden in ("sdk-key", "sdk-staging", "sdk-artifact", "cache-hit", "actions/download-artifact@v8"):

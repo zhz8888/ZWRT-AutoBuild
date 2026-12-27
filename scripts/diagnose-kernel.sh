@@ -1,24 +1,12 @@
 #!/usr/bin/env bash
-# 编译失败时以单线程 + 详细输出重跑内核相关目标。
-#
+# 编译失败时以单线程和详细输出重跑内核或镜像打包相关目标。
 # 用法: diagnose-kernel.sh <ZWRT 源码目录> <日志文件>
-#
-# 背景：make world 用 -j 并行编译，失败信息会被其他目标的输出冲散。
-# 上一次构建的日志里只剩一句 "ERROR: package/kernel/linux failed to build."，
-# 看不到真正的错误，无法定位。这里用 -j1 V=s 重跑内核相关目标，
-# 把完整编译命令与报错原文打出来。
-#
-# 只在日志确实出现内核相关失败时才重跑：内核重编动辄半小时以上，
-# 若失败原因与内核无关（比如镜像打包脚本出错），重跑纯属浪费。
-#
-# 该脚本不改变构建结论，始终以 0 退出。
+# 仅作诊断，始终以 0 退出，不改变构建结论。
 set -uo pipefail
 
 ROOT="$(cd "${1:?用法: diagnose-kernel.sh <ZWRT 源码目录> <日志文件>}" && pwd)"
 
-# 与 build.sh 保持同一规则：日志路径固化为绝对路径。
-# 下面会 cd 进源码目录，相对路径会指到错误位置，
-# 导致读不到 build.sh 写下的日志、追加的内容也传不上去。
+# 先固化为绝对路径，避免后续 cd 后相对路径失效。
 case "${2:?用法: diagnose-kernel.sh <ZWRT 源码目录> <日志文件>}" in
   /*) LOG="$2" ;;
   *)  LOG="$(pwd)/$2" ;;
@@ -26,14 +14,11 @@ esac
 
 cd "$ROOT"
 
-# 单个目标最多跑这么久，避免诊断把整个 job 拖到超时
 STEP_TIMEOUT=1800
 
 log() { echo "$*" | tee -a "$LOG"; }
 
-# 判断失败是否与内核有关。必须在写任何日志之前完成判断：
-# 下面的 log() 会往同一个文件追加内容，先写再查会读到自己的输出，
-# 导致「日志不存在」这条兜底逻辑失效。
+# 必须在写入诊断日志前判断，避免追加输出影响对原始失败日志的匹配。
 kernel_related=1
 if [ -f "$LOG" ]; then
   if ! grep -qE 'package/kernel/(linux|ubootenv)[^ ]* failed|ERROR: .*kernel' "$LOG"; then
@@ -41,9 +26,7 @@ if [ -f "$LOG" ]; then
   fi
 fi
 
-# 镜像打包（target/linux install）失败是另一类问题：内核本身能编过，
-# 挂在 Image/Build 里的脚本上（例如固件头字段超长、镜像超尺寸）。
-# 这种情况重跑内核 compile 毫无意义，必须重跑 install 才能看到真实报错。
+# 镜像打包失败应重跑 install；重跑内核 compile 无法复现此类错误。
 image_related=0
 if [ -f "$LOG" ] && grep -qE 'make\[[0-9]+\] -C target/linux install' "$LOG"; then
   image_related=1
@@ -94,8 +77,7 @@ if [ "$kernel_related" -eq 0 ]; then
   exit 0
 fi
 
-# 按依赖顺序：先内核本体，再内核模块集合。
-# 两者都是 OpenWrt 里确定存在的 target，不会因版本差异报「无此规则」。
+# 按依赖顺序先重跑内核本体，再重跑内核模块集合。
 TARGETS=(
   "target/linux/compile"
   "package/kernel/linux/compile"
@@ -106,7 +88,7 @@ for target in "${TARGETS[@]}"; do
   log ""
   log "----- 重跑 $target -----"
 
-  # 完整输出进日志，控制台只留尾部，避免刷屏
+  # 完整输出写入日志，控制台只显示尾部。
   timeout "$STEP_TIMEOUT" make "$target" V=s -j1 2>&1 \
     | tee -a "$LOG" \
     | tail -n 300

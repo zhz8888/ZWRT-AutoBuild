@@ -26,7 +26,7 @@ SDK、ImageBuilder 与独立交叉工具链；但镜像内实际安装哪些包�
 这些开关由 `scripts/gen-config.py` 固定写入 `.config`，不再接受 `build_packages`、`build_all_kmods`
 等手动开关，也不会读取旧的 `BUILD_ALL_*` 环境变量。全量编会拉入 feeds 里与光猫无关的大量软件包和
 模块，显著拖长构建，并可能因工具链、依赖问题出现部分失败；构建脚本按
-[退出码规则](CI-PIPELINE.md#四构建退出码)处理，只有全部关键产物齐全才允许继续发布。
+[构建结果与输出码规则](CI-PIPELINE.md#四构建结果与输出码)处理，只有全部关键产物齐全才允许继续发布。
 
 即使全量编译，镜像实际安装的包仍限制在各机型所需范围内：通用 LuCI 应用见下节，USB 与 IPTV
 套件按机型追加。全量配置下仍显式关闭 `miniupnpd-iptables`、`libwebsockets-openssl` 与

@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 # 验证 ZWRT Release 的分离式签名与全部发布文件。
-#
-# 用法：verify-release.sh <发布目录> [公钥文件]
-#   USIGN 可指定已编译的 usign；未指定时依次尝试仓库 tools/、PATH，
-#   都没有则在临时目录按锁定提交编译（需要 git 和 C 编译器）。
-#
-# 校验顺序很重要：先验 sha256sums.txt 的签名，再信任清单中的 SHA-256。
+# 用法: verify-release.sh <发布目录> [公钥文件]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,7 +29,7 @@ if [ -z "${USIGN:-}" ]; then
 fi
 USIGN_TMP=""
 if [ -z "${USIGN:-}" ]; then
-  # 私有临时目录（mktemp 默认 0700）：不执行可被其他本地用户预置的固定 /tmp 路径。
+  # 用私有临时目录编译，避免执行可被其他本地用户预置的固定路径。
   USIGN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/zwrt-usign.XXXXXX")"
   USIGN="$USIGN_TMP/usign"
   bash "$SCRIPT_DIR/build-usign-host.sh" "$USIGN" >&2
@@ -56,7 +51,7 @@ if ! "$USIGN" -q -V -m "$MANIFEST" -p "$PUBKEY" -x "$SIGNATURE"; then
 fi
 echo "签名有效：$(basename "$PUBKEY") 指纹 $("$USIGN" -F -p "$PUBKEY")"
 
-# 清单必须覆盖发布目录中除说明、清单与签名本身以外的所有文件，防止夹带未签名附件。
+# 清单必须覆盖除 README.md、清单与签名外的全部文件，防止夹带未签名附件。
 awk '{ p=$2; sub(/^\.\//, "", p); if (p != "") print p }' "$MANIFEST" | LC_ALL=C sort > "$LISTED"
 ( cd "$ASSETS" && find . -maxdepth 1 -type f ! -name README.md ! -name sha256sums.txt ! -name sha256sums.txt.sig -printf '%f\n' ) | LC_ALL=C sort > "$ACTUAL"
 if ! diff -u "$LISTED" "$ACTUAL" >/dev/null; then

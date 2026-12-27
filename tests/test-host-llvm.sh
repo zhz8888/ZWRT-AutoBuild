@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# 宿主机 LLVM 登记与 CI 编排回归：不安装 LLVM、不编译，只构造假的 LLVM 工具目录，
-# 验证 setup-host-llvm.sh 的路径登记、版本校验、幂等与错误分支；同时检查工作流已把
-# llvm-bpf 源码编译替换为预编译登记；工作流只保留无缓存的全量构建，不再单独构建 SDK。
+# 宿主机 LLVM 登记与 CI 编排回归：用假 LLVM 工具目录验证 setup-host-llvm.sh 的
+# 路径登记、版本校验、幂等与错误分支，并静态检查工作流与配置/依赖脚本的 LLVM 约定。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

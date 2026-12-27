@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 发布签名工具链回归测试：只用临时测试密钥，不接触生产固件私钥。
-# 用法：bash tests/test-release-signing.sh   （需要 git、gcc、sha256sum、diff）
+# 发布签名回归：用临时测试密钥验证 sign-release.sh 与 verify-release.sh 的签名、验签、
+# 篡改与错误密钥拒绝；不接触生产固件私钥。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,7 +40,6 @@ expect_fail() {
 }
 
 echo "== 签名 =="
-# 私钥与公钥不配对时必须拒绝，且不产生签名。
 expect_fail "错误私钥签名" env USIGN="$USIGN" FIRMWARE_SIGN_KEY="$(cat "$WORK/rogue.key")" \
   bash "$REPO_DIR/scripts/sign-release.sh" "$ASSETS" "$WORK/test.pub"
 [ ! -e "$ASSETS/sha256sums.txt.sig" ]

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""离线测试用的最小 Gitea REST API 桩。
+"""离线测试用的最小 Gitea REST API 桩，仅覆盖 Release、附件、标签与分支接口。
 
-只为发布/清理脚本实际调用的接口建模：Release、附件、标签与分支。
-用法: gitea_mock.py <监听地址文件> <审计日志> [初始状态 JSON]
-环境变量 MOCK_TOKEN 指定唯一接受的令牌，MOCK_FAIL_ASSET 指定注入失败的附件名。
+用法: gitea_mock.py <端口文件> <审计日志> [初始状态 JSON]；令牌与失败注入由
+MOCK_TOKEN、MOCK_FAIL_ASSET 控制。
 """
 import json
 import os
@@ -60,7 +59,6 @@ class Handler(BaseHTTPRequestHandler):
         html = "http://gitea.test/testowner/testrepo/releases/tag/" + urllib.parse.quote(tag, safe="")
         return {**rel, "id": rel["id"], "html_url": html, "assets": rel.get("assets", [])}
 
-    # GET 只读查询
     def do_GET(self):
         if not self.authorized():
             return
@@ -85,7 +83,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, [{"name": name} for name in chunk])
         self.reply(404, {"message": "unknown mock GET " + raw_path})
 
-    # DELETE 删除 Release、标签与分支
     def do_DELETE(self):
         if not self.authorized():
             return
@@ -113,7 +110,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(204 if existed else 404)
         self.reply(404, {"message": "unknown mock DELETE " + raw_path})
 
-    # POST 创建草稿 Release 与上传附件
     def do_POST(self):
         if not self.authorized():
             return
@@ -154,7 +150,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(201, asset)
         self.reply(404, {"message": "unknown mock POST " + raw_path})
 
-    # PATCH 发布草稿
     def do_PATCH(self):
         if not self.authorized():
             return

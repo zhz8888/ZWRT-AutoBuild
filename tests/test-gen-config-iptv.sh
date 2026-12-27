@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# IPTV 套件隔离回归：只构造最小 target/linux 目录，检查 gen-config.py 的 .config，
-# 不访问网络。验证 IPTV 包只编成 m，且只通过 per-device 包加入光口机型，
-# 三款无光口纯路由器 SR1010、SR1010 Max、SR7420 均不得携带。
+# IPTV 套件隔离回归：用最小 target/linux 夹具检查 gen-config.py 生成的 .config，
+# 验证 IPTV 四包只编译为 m、纯路由器不携带，且旧 EXTRA_PACKAGES 调用不会使其全局启用。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,12 +66,11 @@ def per_device(lines):
             found[m.group(1)] = m.group(2).split()
     return found
 
-# 工作流不能再把 IPTV 写入全局 EXTRA_PACKAGES。
+# 工作流全局 EXTRA_PACKAGES 不得包含 luci-app-zte-iptv。
 wf = (repo / ".gitea/workflows/zwrt-autobuild.yml").read_text().splitlines()
 extra_line = next(l for l in wf if l.startswith("  EXTRA_PACKAGES:"))
 assert "luci-app-zte-iptv" not in extra_line, extra_line
 
-# 1. 全量 zte/zx279133：四包均唯一 =m，非 IPTV extras 仍按原规则 =y（lucky 为 m）。
 c = read("zte-full")
 assert_iptv_only_m(c, "zte-full")
 for pkg in ["luci-app-prism", "luci-app-fwupdate", "luci-theme-aurora", "luci-app-aurora-config"]:
@@ -87,7 +85,6 @@ for dev in ["star_sg350h", "zte_g7606v6", "cmdc_hx5-fm1pro"]:
     assert set(lucidev) <= set(extras[dev]), f"{dev} 缺少 IPTV 成对包: {extras.get(dev)}"
     assert "lucky" in extras[dev], f"{dev} 仍应带 lucky"
 
-# 2. 仅选择三款纯路由器：全局只编译 m，per-device 无 IPTV。
 c = read("routers-only")
 assert_iptv_only_m(c, "routers-only")
 extras = per_device(c)
@@ -95,8 +92,6 @@ assert set(extras) == excluded, extras.keys()
 for dev in excluded:
     assert not set(extras[dev]) & set(iptv), f"{dev} 不应带 IPTV: {extras[dev]}"
 
-# 3. zx279131/generic：ruijie_t60g 暂时停建，不应进入配置或包列表；
-#    其余带光口机型仍应成对安装 IPTV 与 lucky。
 c = read("generic-full")
 assert_iptv_only_m(c, "generic-full")
 assert not any("DEVICE_ruijie_t60g" in l and not l.startswith("#") for l in c), "停建的 ruijie_t60g 不应有任何启用的 DEVICE 符号"
@@ -106,7 +101,6 @@ assert set(extras) == {"zte_f4610u"}, extras.keys()
 assert set(lucidev) <= set(extras["zte_f4610u"]), extras.get("zte_f4610u")
 assert "lucky" in extras["zte_f4610u"]
 
-# 4. 旧调用方仍把 luci-app-zte-iptv 写进 EXTRA_PACKAGES：也只能编译为 m，去重且不全局安装。
 c = read("legacy-extras")
 assert_iptv_only_m(c, "legacy-extras")
 extras = per_device(c)

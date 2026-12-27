@@ -1,16 +1,6 @@
 #!/usr/bin/env bash
-# 把宿主机上的 clang/LLVM 登记为 ZWRT 的预编译 BPF 工具链。
-#
-# 全量软件包模式（CONFIG_ALL）会选中 bridger、qosify、unetd(VXLAN) 等依赖 BPF
-# 的包，它们 select NEED_BPF_TOOLCHAIN。上游默认 BPF_TOOLCHAIN_BUILD_LLVM 会在
-# tools/compile 阶段从源码编译一整份 LLVM（实测 60–86 分钟），在每次从零
-# 全量构建中会白白拉长耗时。这里在源码树中建立 llvm-bpf/.llvm-version 与
-# bin 链接，让 Kconfig 自动走 BPF_TOOLCHAIN_PREBUILT / USE_LLVM_PREBUILT，
-# 直接使用 install-deps.sh 安装的宿主 LLVM；不改变任何软件包选择，也不需要
-# 打开 DEVEL。
-#
+# 把宿主机的 clang/LLVM 登记为 ZWRT 的预编译 BPF 工具链。
 # 用法: setup-host-llvm.sh <ZWRT 源码目录>
-# 环境变量 HOST_LLVM_BIN 可显式指定包含所需工具的 bin 目录（测试用）。
 set -euo pipefail
 
 ROOT="$(cd "${1:?用法: setup-host-llvm.sh <ZWRT 源码目录>}" && pwd)"

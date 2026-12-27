@@ -1,21 +1,9 @@
 #!/usr/bin/env bash
-# 整理编译产出的软件包，同时产出两种形态：
-#
-#   <输出目录>/zwrt-packages-<目标ID>-<架构>-<日期>.tar.gz
-#   <输出目录>/zwrt-kmods-<目标ID>-<内核版本>-<架构>-<日期>.tar.gz
-#   <输出目录>/packages/*.apk + packages.adb + index.json   Target 软件包原始包（供 ci-artifact 分支）
-#   <输出目录>/kmods/<内核版本>-<发布号>-<vermagic>/*.apk   内核模块原始包（供 ci-artifact 分支）
-#
+# 整理软件包与内核模块，产出压缩包、原始包目录、apk 索引及元数据。
 # 用法: pack-packages.sh <ZWRT 源码目录> <输出目录>
-# 环境变量 ZWRT_TARGET 指定要打包的 target（默认 zte/zx279133）。
-# 每个 target 单独执行一次（各自的 vermagic 不同，不能混在一个目录）。
-#
-# 压缩包内部结构与 OpenWrt 软件源保持一致：
-#   packages 包内为 <架构>/<feed>/
-#   kmods 包内为 <内核版本>/
 set -euo pipefail
 
-# CI 之外（本地复现）没有 GITHUB_ENV，直接引用会让 set -u 报错中断。
+# 本地无 GITHUB_ENV 时回退到 /dev/null，避免 set -u 报错。
 ENVFILE="${GITHUB_ENV:-/dev/null}"
 
 CALLER_PWD="$(pwd)"
@@ -29,8 +17,7 @@ esac
 mkdir -p "$OUT_DIR"
 DIST="$(cd "$OUT_DIR" && pwd)"
 
-# 输出目录必须是专用目录。拒绝根目录、当前目录和 ZWRT 源码树，
-# 否则后面的 rm -rf 会把仓库或系统目录整个删掉。
+# 输出目录会被 rm -rf 清空，拒绝根目录、当前目录、源码树及其祖先。
 case "$CALLER_PWD/" in "$DIST"/*) bad_out=1 ;; *) bad_out=0 ;; esac
 case "$ROOT/" in "$DIST"/*) bad_out=1 ;; esac
 if [ "$DIST" = "/" ] || [ "$DIST" = "$CALLER_PWD" ] || [ "$DIST" = "$ROOT" ] || [ "$bad_out" -eq 1 ]; then
@@ -52,32 +39,27 @@ cd "$ROOT"
 rm -rf "$STAGE" "$DIST"
 mkdir -p "$DIST"
 
-# 从内核定义文件读取实际内核版本，用于 kmods 命名与目录层级
+# 从内核定义文件读取实际内核版本，用于 kmods 命名与目录层级。
 kver=$(python3 -c "
 import re, pathlib
 t = pathlib.Path('target/linux/generic/kernel-7.3').read_text(encoding='utf-8')
 m = re.search(r'LINUX_VERSION-7\\.3\\s*=\\s*(\\.\\d+)', t)
 print('7.3' + (m.group(1) if m else ''))
 ")
-# 与固件版本、Release 标签保持同一北京时间；CI 传入构建 job 的 BUILD_DATE，
-# 本地直跑时按北京时间取当天。
+# BUILD_DATE 默认取北京时间当天，与固件版本、Release 标签一致。
 stamp="${BUILD_DATE:-$(TZ=Asia/Shanghai date +%Y%m%d)}"
 if ! printf '%s' "$stamp" | grep -Eq '^[0-9]{8}$'; then
   echo "::error::BUILD_DATE 必须是 YYYYMMDD，实际为 $stamp"
   exit 1
 fi
 
-# 发布号与 vermagic 用于拼出 ci-artifact 分支的 kmods 目录名，
-# 与 immortalwrt 官方格式一致：<内核版本>-<发布号>-<vermagic>
+# kmods 目录名沿用官方格式：<内核版本>-<发布号>-<vermagic>。
 krel=$(sed -n 's/^LINUX_RELEASE?*= *//p' include/kernel-version.mk 2>/dev/null | head -1)
 krel=${krel:-1}
-# build_dir/target-<arch>/linux-<board>_<subtarget>/linux-<版本>/.vermagic。
-# 必须按当前 target 精确取，不能通配所有 linux-*：同一源码树先后构建两个 target 时
-# 两个 vermagic 都会留在 build_dir，取错会把 kmods 挂到另一目标的内核上。
+# 必须按当前 target 精确读取 vermagic，避免多 target 共存时取错。
 TARGET_CONF="${ZWRT_TARGET//\//_}"
 vermagic=$(cat "$ROOT"/build_dir/target-*/"linux-${TARGET_CONF}"/linux-*/.vermagic 2>/dev/null | head -1 || true)
 if [ -z "$vermagic" ]; then
-  # 目录名随架构/内核版本变化时退化为在当前 target 的内核构建目录里找
   vermagic=$(find "$ROOT/build_dir" -path "*/linux-${TARGET_CONF}/linux-*/.vermagic" -name .vermagic -type f -print -quit 2>/dev/null | xargs -r cat | head -1 || true)
 fi
 vermagic=${vermagic:-unknown}
@@ -93,7 +75,6 @@ echo "ZWRT_KREL=$krel"         >> "$ENVFILE"
 echo "ZWRT_VERMAGIC=$vermagic" >> "$ENVFILE"
 echo "ZWRT_STAMP=$stamp"       >> "$ENVFILE"
 
-# 用户态软件包位于 bin/packages/<架构>/<feed>/，压缩包保持同样的层级
 mkdir -p "$STAGE/packages"
 if [ -d "$ROOT/bin/packages" ]; then
   for archdir in "$ROOT"/bin/packages/*/; do
@@ -108,7 +89,6 @@ if [ -d "$ROOT/bin/packages" ]; then
   done
 fi
 
-# Target 软件包里，kmod-* 归入内核模块仓库，其余归入 Target 软件包
 mkdir -p "$STAGE/kmods/$kver" "$STAGE/packages/$ARCH/target"
 if [ -d "$TDIR/packages" ]; then
   find "$TDIR/packages" -maxdepth 1 -type f -name 'kmod-*' \
@@ -117,16 +97,11 @@ if [ -d "$TDIR/packages" ]; then
     -exec cp -a {} "$STAGE/packages/$ARCH/target/" \;
 fi
 
-# 为 target/ 与 kmods/ 各生成两份索引：
-#   packages.adb  apk 原生索引，固件里的 apk 直接消费
-#   index.json    {architecture, packages:{名: 版本}} 扁平表，供自建包服务器快速检索
-# 优先用编译树自带的 apk 工具（与生成软件包时同一版本），避免依赖宿主环境。
+# 优先使用编译树自带的 apk，保持与生成软件包时的版本一致。
 APK_BIN="$ROOT/staging_dir/host/bin/apk"
 [ -x "$APK_BIN" ] || APK_BIN="$(command -v apk || true)"
 
-# 索引签名密钥。构建树在 CONFIG_SIGNED_PACKAGES=y（默认）时会生成
-# private-key.pem；CI 通过 APK_SIGN_KEY secret 预置稳定密钥，保证镜像与
-# 后续构建的软件包仓库使用同一把公钥，跨构建仍可互信。
+# APK_SIGN_KEY 可指定稳定签名密钥，默认使用构建树生成的 private-key.pem。
 APK_SIGN_KEY="${APK_SIGN_KEY:-$ROOT/private-key.pem}"
 if [ -s "$APK_SIGN_KEY" ]; then
   echo "apk 索引签名密钥: $APK_SIGN_KEY"
@@ -134,8 +109,7 @@ else
   echo "::warning::未找到 apk 索引签名密钥 $APK_SIGN_KEY，软件包索引将不签名"
 fi
 
-# 官方用 scripts/make-index-json.py 从 packages.adb 派生 index.json，这里复用同一脚本，
-# 保证格式与上游完全一致（version 2，包名已剥离 ABI 版本后缀）。
+# 复用上游脚本从 packages.adb 派生 index.json，保证格式一致。
 INDEX_JSON_PY="$ROOT/scripts/make-index-json.py"
 
 mkindex() {
@@ -166,7 +140,7 @@ mkindex() {
     echo "已生成索引（未签名）: $dir/packages.adb"
   fi
 
-  # index.json 属于附加产物，生成失败不应影响 packages.adb 已就绪这一事实
+  # index.json 是附加产物，生成失败不影响已生成的 packages.adb。
   if [ ! -f "$INDEX_JSON_PY" ]; then
     echo "::warning::未找到 make-index-json.py，$dir 缺少 index.json"
     return 0
@@ -198,33 +172,27 @@ if [ "$npkg" -eq 0 ] && [ "$nkmod" -eq 0 ]; then
   exit 1
 fi
 
-# 内核包是整套产物的地基：没有它，kmod 全部无法安装，镜像也无法生成。
-# 单独校验，避免「只有零星几个包」时被当成成功。
+# 内核包缺失时 kmod 与镜像均不可用，因此单独校验。
 if ! ls "$STAGE/packages/$ARCH/target"/kernel-*.apk >/dev/null 2>&1; then
   echo "::error::缺少内核包 kernel-*.apk，内核构建失败，软件包仓库不可用"
   exit 1
 fi
 echo "内核包: $(ls "$STAGE/packages/$ARCH/target"/kernel-*.apk | wc -l) 个"
 
-# 压缩包形态（供 Release 使用；文件名带目标 ID，两个 target 的包不重名）
 tar -C "$STAGE/packages" -cf - . | gzip -9n > "$DIST/zwrt-packages-$TARGET_ID-$ARCH-$stamp.tar.gz"
 tar -C "$STAGE/kmods"    -cf - . | gzip -9n > "$DIST/zwrt-kmods-$TARGET_ID-$kver-$ARCH-$stamp.tar.gz"
 
-# 原始包形态（供 ci-artifact 分支，可直接作为软件源使用）
 mkdir -p "$DIST/packages" "$DIST/kmods/$KMOD_DIR"
 cp -a "$STAGE/kmods/$kver/." "$DIST/kmods/$KMOD_DIR/"
 cp -a "$STAGE/packages/$ARCH/target/." "$DIST/packages/"
 
-# 公钥随产物一起发布：旧镜像没有内置这把公钥时，用户可手动放入
-# /etc/apk/keys/ 以信任本仓库。同一次构建的镜像已自动包含它。
+# 随产物发布公钥，旧镜像可手动放入 /etc/apk/keys/ 以信任本仓库。
 if [ -s "$ROOT/public-key.pem" ]; then
   cp -a "$ROOT/public-key.pem" "$DIST/public-key.pem"
   echo "已复制 apk 公钥: $DIST/public-key.pem"
 fi
 
-# 内核版本、发布号、vermagic 与 ZWRT 提交哈希需跨 job 传递
-# （环境变量不共享），写进产物目录随 artifact 一起上传，
-# 供 release 与分支发布步骤读取。
+# 环境变量不跨 job 共享，元数据随 artifact 上传供后续步骤读取。
 {
   echo "ZWRT_TARGET=$ZWRT_TARGET"
   echo "ZWRT_KVER=$kver"

@@ -1,55 +1,12 @@
 name: ZWRT 自动构建
 
-# 每次构建都在本地搭建的 Gitea Actions 上从零全量进行，不使用任何跨次缓存：
-# 每个 target 由单个 build job 直接执行完整 make world，产出全部镜像、SDK、
-# ImageBuilder、独立工具链以及全量内核模块与用户态软件包。
-#
-# ---------------------------------------------------------------------------
-# 发布目标为 Gitea Release 与 ci-artifact 分支。
-# 上游 ZWRT 与外部软件包从 GitHub 获取，统一使用 https://gh-proxy.com/ 加速。
-# ---------------------------------------------------------------------------
-# 构建 https://github.com/fxfall/ZWRT.git 的 next 主线（ZWRT v4.0）
-#   * zte/zx279133  target：ZX279133 / ZX279132（Cortex-A53）全部机型固件镜像
-#   * zx279131/generic target：ZX279131 系机型固件镜像
-#   * aarch64_cortex-a53 架构的全量用户态软件包仓库
-#   * 与本次内核编译匹配的全量内核模块（kmod）仓库
-# 两个 target 的 .config 不能合并（OpenWrt 的 TARGET 是 Kconfig 单选），
-# 因此由 prepare job 的矩阵为每个 target 分别从零执行一次全量构建。
-#
-# 镜像与软件包在同一次编译中产出，这是必须的：kmod 包把
-#   kernel (=<内核版本>~<vermagic>-r<发布号>)
-# 写进了硬依赖，而 vermagic 是内核 .config 的 md5（见 include/kernel-defaults.mk）。
-# 若拆成两次构建且一边开了 CONFIG_ALL_KMODS、另一边没开，两者 vermagic 不同，
-# 软件包会被 opkg/apk 直接拒装。因此每个 target 只跑一次 make world，同时产出
-# 该 target 的全部产物（各 target 的 kmod/vermagic 不同，分开存放）：
-#   * 全部机型镜像、全部可选内核模块（CONFIG_ALL_KMODS）与用户态软件包（CONFIG_ALL）；
-#   * SDK、ImageBuilder 与独立交叉工具链归档（CONFIG_SDK / CONFIG_IB / CONFIG_MAKE_TOOLCHAIN）。
-# 全量配置由 scripts/gen-config.py 固定写入，不再提供缩减编译范围的手动开关。
-#
-# 每台设备的镜像会在其自身 DEVICE_PACKAGES 之上追加以下软件包：
-#   luci-app-prism、luci-app-fwupdate、
-#   luci-theme-aurora（并设为默认 LuCI 主题）、luci-app-aurora-config
-# luci-theme-bootstrap 保持安装可切换；luci-theme-design 已由补丁移除。
-#
-# 另外由 scripts/gen-config.py 管理以下附加 LuCI 包：
-#   * 全机型：luci-app-{diskman,ramfree,upnp} 及各自 zh-cn 语言包，
-#     外加 miniupnpd-nftables（与 firewall4 的 nftables 体系一致）
-#   * 仅光口 / 光猫机型：luci-app-zte-iptv 及中文语言包，另将 zte-iptv-{msd,omcproxy}
-#     依赖一起编成 =m，由 CONFIG_TARGET_DEVICE_PACKAGES_* 按机型 apk add。
-#     SR1010、SR1010 Max、SR7420 三款无光口纯路由器明确排除，不能直接写成 =y。
-#   * 仅带 USB 接口的 27 台 zte 机型：luci-app-{cifs-mount,samba4} 及语言包。
-#     这些包用 CONFIG_PACKAGE_*=m 只编译不进全局 rootfs，再通过
-#     CONFIG_TARGET_DEVICE_PACKAGES_* 按机型 apk add，避免污染无 USB 机型。
-#
-# 较长的构建逻辑都放在项目根目录 scripts/ 下的独立脚本中，本文件只负责编排。
-# 发布标签与名称均使用北京时间：CI_<YYYMMDD_HHmmss> / CI <YYYYMMDD_HHmmss>。
+# 全量构建 ZWRT 镜像、SDK、ImageBuilder、独立工具链与软件包。
+# 流程与产物说明见 docs/CI-PIPELINE.md、docs/RELEASES.md。
 # ---------------------------------------------------------------------------
 
 on:
   schedule:
-    # 严格每 7 天一次。UTC 周一 18:00，即北京时间周二 02:00。
-    # 注意不能用 0 18 */7 * * 这类按「每月第几天」的写法，那会随月份重置，
-    # 跨月时可能只隔 1 天或 3 天，并不是真正的 7 天周期。
+    # 每周二 02:00（北京时间）触发。
     - cron: '0 18 * * 1'
   workflow_dispatch:
     inputs:
@@ -72,13 +29,13 @@ concurrency:
 env:
   ZWRT_REPOSITORY: fxfall/ZWRT
   ZWRT_REF: ${{ github.event.inputs.ref || 'next' }}
-  # GNU tar 的 configure 默认拒绝 root 用户，需要显式允许。
+  # GNU tar configure 允许 root 用户。
   FORCE_UNSAFE_CONFIGURE: "1"
-  # GitHub 文件下载经 https://gh-proxy.com/ 加速。
+  # GitHub 下载加速前缀。
   RAW_GITHUB_PROXY: https://gh-proxy.com/
-  # OpenWrt download.pl 优先使用的源码镜像。
+  # OpenWrt 源码镜像。
   DOWNLOAD_MIRROR: https://sources-cdn.immortalwrt.org
-  # 语言包管理器使用国内镜像。
+  # 语言包管理器镜像。
   GOPROXY: https://goproxy.cn,direct
   GOSUMDB: sum.golang.google.cn
   NPM_CONFIG_REGISTRY: https://registry.npmmirror.com
@@ -87,19 +44,17 @@ env:
   PIP_TRUSTED_HOST: mirrors.ustc.edu.cn
   EXTRA_PACKAGES: luci-app-prism luci-app-fwupdate luci-theme-aurora luci-app-aurora-config luci-app-lucky lucky
   AURORA_THEME_REPO: https://github.com/eamonxg/luci-theme-aurora.git
-  # 外部包仓库固定到提交，避免同一 ZWRT 提交在不同时间构建出不同内容
+  # 外部仓库固定在该提交。
   AURORA_THEME_REF: 1e0488f3e521e965a18e6ee7735085f01dd07019
   AURORA_CONFIG_REPO: https://github.com/eamonxg/luci-app-aurora-config.git
   AURORA_CONFIG_REF: a5299ce0144859f47683ec3bc40805bf616f534f
-  # 多包仓库：同时提供 luci-app-lucky 与它依赖的 lucky 二进制包
+  # 提供 luci-app-lucky 及其二进制依赖。
   LUCKY_REPO: https://github.com/gdy666/luci-app-lucky.git
   LUCKY_REF: b07f65c28bb5fa3da1fea4b8af5ce24a1488e79a
 
 jobs:
   # -------------------------------------------------------------------------
-  # 先解析 ZWRT 提交（全流程只用同一个 sha），并确定本次需要构建的 target 矩阵。
-  # 上游 next/v4.0 的 zte/zx279133 与 zx279131/generic 是两个独立 target：
-  # OpenWrt 的 TARGET 在 Kconfig 里是单选，不能放进同一份 .config，必须各跑一遍。
+  # 解析上游提交并生成构建目标矩阵。
   # -------------------------------------------------------------------------
   prepare:
     name: 解析提交与构建目标
@@ -130,8 +85,7 @@ jobs:
         id: date
         run: echo "date=$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
 
-      # 上游仓库不在 Gitea 中，不能用 actions/checkout 跨仓库检出。
-      # 脚本按固定提交浅克隆 GitHub 上游，使用上一步配置的 Git 加速。
+      # 从 GitHub 按固定提交浅克隆上游。
       - name: 检出 ZWRT 源码（扫描机型定义）
         run: bash repo/scripts/checkout-zwrt.sh zwrt-scan "${{ steps.resolve.outputs.sha }}"
 
@@ -140,14 +94,10 @@ jobs:
         run: python3 repo/scripts/gen-config.py --matrix zwrt-scan
 
   # -------------------------------------------------------------------------
-  # 每次从零全量构建：不下载任何 SDK 缓存，也不注入工具链 stamp。
-  # 每个 target 在干净的工作区里直接跑完整 make world，依次编出 tools、
-  # toolchain、target、全部用户态软件包与内核模块，并在 target/install
-  # 阶段打包出镜像、SDK、ImageBuilder 与独立工具链归档。
-  # 同一份 .config 保证镜像里的 kernel 与 kmod 包 vermagic 完全一致。
+  # 清理残留后，每个 target 执行一次完整 make world。
   # -------------------------------------------------------------------------
   build:
-    name: 从零全量构建 (${{ matrix.target }})
+    name: 全量构建 (${{ matrix.target }})
     needs: [prepare]
     strategy:
       fail-fast: false
@@ -158,21 +108,15 @@ jobs:
       ZWRT_TARGET: ${{ matrix.target }}
       ZWRT_SHA: ${{ needs.prepare.outputs.sha }}
       ZWRT_SHA_SHORT: ${{ needs.prepare.outputs.short }}
-      # 源码包下载统一经 GitHub 镜像，避免直连超时。
+      # 预下载源码包。
       DOWNLOAD_TOOL_CUSTOM: ${{ github.workspace }}/repo/scripts/download-tool.sh
-      # 与全局 ZWRT_REF 相同：若输入是分支名则记录分支名，若是提交哈希则记录哈希。
       ZWRT_REF_RESOLVED: ${{ github.event.inputs.ref || 'next' }}
     steps:
-      # 自建 runner 的工作目录可能跨次复用。编译前显式删除所有构建产物、
-      # 源码树（连同 dl/、staging_dir/、build_dir/ 等）与旧版缓存目录，
-      # 保证本次从零开始，不读取上次构建遗留的任何文件。
       - name: 清理上次构建残留
         run: |
           rm -rf zwrt out dist release-assets staging assets build.log
           echo "已清理上次构建残留，本次从空工作目录开始全量构建"
 
-      # 先检出本仓库，scripts/ 下的构建脚本都在这里；
-      # 工作流默认不会自动检出触发它的仓库，缺了这一步所有脚本调用都会失败。
       - name: 检出本仓库
         uses: actions/checkout@v7
         with:
@@ -186,13 +130,9 @@ jobs:
           bash repo/scripts/configure-cargo-mirror.sh
 
       - name: 检出 ZWRT 源码
-        # prepare 已把引用固化成 40 位哈希，所有 job 使用同一个提交
         run: bash repo/scripts/checkout-zwrt.sh zwrt "${{ needs.prepare.outputs.sha }}"
 
-      # 用固定密钥签名 apk 软件包索引。private-key.pem 写入构建树根目录后，
-      # package/Makefile 发现它已存在，就不会再生成每次构建都不同的临时密钥；
-      # 同一次构建的镜像会把对应公钥装进 /etc/apk/keys，跨构建也能互信。
-      # 如暂时不需要签名，删除本步骤即可回退到「构建时临时生成密钥」的行为。
+      # 写入固定 apk 索引私钥并派生公钥。
       - name: 写入 apk 索引签名密钥
         env:
           APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
@@ -211,12 +151,10 @@ jobs:
           echo "apk 签名公钥 SHA-256："
           openssl pkey -in zwrt/private-key.pem -pubout -outform DER | sha256sum
 
-      # 本作业安装编译依赖和预编译 LLVM，apt 使用中科大镜像。
       - name: 安装宿主编译依赖
         run: bash repo/scripts/install-deps.sh
 
-      # 全量模式始终会选中 BPF 依赖包：用宿主 LLVM 作为预编译 BPF 工具链，
-      # 跳过 tools/llvm-bpf 的源码编译，并供后续 BPF 软件包编译使用。
+      # 登记宿主 LLVM 为预编译 BPF 工具链。
       - name: 配置宿主 LLVM 作为 BPF 工具链
         run: bash repo/scripts/setup-host-llvm.sh zwrt
 
@@ -226,40 +164,31 @@ jobs:
       - name: 设置 Aurora 为默认 LuCI 主题
         run: bash repo/scripts/aurora-default-theme.sh zwrt
 
-      # 上游 next 源码树仍有若干 luci 包缺 BuildPackage 调用、DEVICE_PACKAGES
-      # 仍写死 design 主题（见 scripts/patches/）；fwupdate 的签名验签是本仓库
-      # 的定制补丁。补丁脚本幂等：已应用则跳过，上游改动导致冲突则明确报错。
+      # 应用上游修正补丁；已应用则跳过，冲突则报错。
       - name: 应用上游修正补丁
         run: bash repo/scripts/apply-patches.sh zwrt
 
-      # 公钥随固件内嵌，供 fwupdate 验签；私钥只在 publish job 中从 Secret 注入。
+      # 将固件验签公钥嵌入 fwupdate 包。
       - name: 安装固件验签公钥
         run: bash repo/scripts/install-firmware-signing-key.sh zwrt
 
       - name: 生成 .config
         env:
-          # 固件版本里的日期：沿用 prepare 用北京时间算好的值
+          # 使用 prepare 计算的北京时间日期。
           BUILD_DATE: ${{ needs.prepare.outputs.date }}
-        # gen-config.py 固定开启 CONFIG_ALL、CONFIG_ALL_NONSHARED、CONFIG_ALL_KMODS
-        # 以及 CONFIG_SDK、CONFIG_IB、CONFIG_MAKE_TOOLCHAIN，不接受缩减范围的开关。
         run: python3 repo/scripts/gen-config.py zwrt
 
       - name: 校验配置并执行 defconfig
         run: bash repo/scripts/validate-config.sh zwrt
 
       - name: 预下载源码包
-        # 失败不会中断构建，脚本会列出失败清单。全局 env 已配置
-        # RAW_GITHUB_PROXY，raw.githubusercontent.com 直连失败时脚本会经镜像重试。
         run: bash repo/scripts/download-sources.sh zwrt
 
       - name: 编译（make world）
         id: build
         run: bash repo/scripts/build.sh zwrt build.log
 
-      # 编译失败时用 -j1 V=s 重跑内核目标，把并行日志里看不到的真实错误挖出来。
-      # 只在编译步骤失败后运行；脚本内部还会再确认失败是否与内核有关，
-      # 无关则直接跳过，避免白花半小时重编内核。
-      # 该步骤不改变构建结论，诊断本身失败也不影响后续流程。
+      # 编译失败时单线程重跑内核以诊断错误，不改变构建结论。
       - name: 诊断内核编译失败
         if: failure() && steps.build.outcome == 'failure'
         continue-on-error: true
@@ -270,7 +199,6 @@ jobs:
 
       - name: 打包软件包与内核模块仓库
         env:
-          # 与固件版本保持一致，避免跨日时包文件名与镜像版本日期不同
           BUILD_DATE: ${{ needs.prepare.outputs.date }}
         run: bash repo/scripts/pack-packages.sh zwrt dist/${{ matrix.target }}
 
@@ -288,7 +216,6 @@ jobs:
         continue-on-error: true
         with:
           name: packages-${{ matrix.id }}
-          # dist/<target>/ 下既有 tar.gz，也有 packages/ 与 kmods/<...>/ 原始包目录，需整目录上传
           path: dist/
           if-no-files-found: warn
           compression-level: 0
@@ -344,15 +271,7 @@ jobs:
 
 
   # -------------------------------------------------------------------------
-  # 发布：把镜像、软件包与构建工具归档发布为 Gitea Release，
-  # 同时把固件、元数据与软件源推送到 ci-artifact 分支。
-  #
-  # 两件事合并在同一个 job 里：它们都要下载同一批 artifact、读同一份
-  # build-meta.env，拆成两个 job 等于把相同的下载与准备重复一遍，
-  # 也让两边的摘要各写一半。合起来后一次性给出完整发布结果。
-  #
-  # 分支名与发布标签都用北京时间，不依赖运行器时区：
-  #   标签 CI_<YYYYMMDD_HHmmss>，分支 ci-artifact/<YYYYMMDD-HHmmss>
+  # 汇总各 target 产物，创建 Gitea Release 并推送 ci-artifact 分支。
   # -------------------------------------------------------------------------
   publish:
     name: 发布 Release 与产物分支
@@ -381,9 +300,7 @@ jobs:
           bash repo/scripts/configure-github-proxy.sh
           bash repo/scripts/configure-cargo-mirror.sh
 
-      # 发布签名使用独立的 Ed25519 固件密钥；这里按锁定提交编译 usign，
-      # 不依赖 Ubuntu 软件源是否提供该工具。FORCE=1 保证每次都重新编译，
-      # 不复用 $RUNNER_TEMP 中可能由上次运行遗留的可执行文件。
+      # 每次重新编译 usign，不复用运行器临时目录中的旧文件。
       - name: 准备 usign 签名验签工具
         env:
           FORCE: "1"
@@ -404,8 +321,7 @@ jobs:
           path: assets/packages
           merge-multiple: true
 
-      # 内核版本、vermagic 与 ZWRT 提交由 build job 写在 build-meta.env 里，
-      # 环境变量不跨 job 共享，需从这里读回供发布说明与分支目录使用。
+      # 读取各 target 写入的构建元数据。
       - name: 读取构建元数据
         run: |
           mapfile -t metas < <(find assets/packages -type f -name build-meta.env | sort)
@@ -415,13 +331,10 @@ jobs:
             for f in "${metas[@]}"; do cat "$f" >> "$GITHUB_ENV"; cat "$f"; done
           fi
 
-      # 标签与名称都按北京时间生成。手动指定 release_tag 时沿用该标签，
-      # 名称仍按同一时刻的北京时间生成。
+      # 按北京时间生成标签、名称与分支名；release_tag 可手动指定。
       - name: 计算北京时间标签、名称与分支名
         id: stamp
         env:
-          # 通过环境变量传递用户输入，避免把 workflow_dispatch 文本直接
-          # 插入 run 脚本造成命令替换或引号注入。
           RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
         run: |
           BJ_TIME="$(TZ=Asia/Shanghai date +%Y%m%d_%H%M%S)"
@@ -438,12 +351,7 @@ jobs:
           echo "标签：$TAG"
           echo "分支：ci-artifact/$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)"
 
-      # 发布用 assets/：compose-release.sh 会把文件展平到根目录并生成校验和，
-      # 因此必须先复制一份，不能直接对下面分支步骤要用的目录动手。
-      #
-      # 用硬链接副本（cp -al）而不是 cp -a：全量产物很大，整份复制白占磁盘
-      # 与时间。硬链接让两边指向同一份数据，compose 的 mv 只是移动目录项，
-      # 不会改动文件内容；publish-release.sh 也只读取。
+      # 在副本上展平产物并生成校验和，保留 assets 供分支发布使用。
       - name: 整理发布产物并生成校验和
         id: compose
         run: |
@@ -453,8 +361,7 @@ jobs:
             "${{ steps.stamp.outputs.tag }}" \
             "${{ steps.stamp.outputs.name }}"
 
-      # 对清单做分离式签名。FIRMWARE_SIGN_KEY 与 APK_SIGN_KEY 必须是两把独立密钥；
-      # 未配置或与仓库公钥不配对时直接失败，不发布未签名固件。
+      # 对发布清单做分离式签名，失败则不发布。
       - name: 签名发布清单
         env:
           FIRMWARE_SIGN_KEY: ${{ secrets.FIRMWARE_SIGN_KEY }}
@@ -476,10 +383,7 @@ jobs:
             "${{ steps.stamp.outputs.name }}" \
             "${GITHUB_REPOSITORY}"
 
-      # 把产物整理成 publish-branch.sh 期望的布局：
-      # staging/images/<board>/<subtarget>/ 与 staging/packages/<board>/<subtarget>/。
-      # Release 用的是 release-assets 副本，这里动的是 assets 原件，
-      # 所以即使 Release 创建失败，产物分支仍然可以正常发布。
+      # 从 assets 复制分支目录并输出统计。
       - name: 整理产物目录
         if: always()
         run: |
@@ -500,7 +404,7 @@ jobs:
             "${{ steps.stamp.outputs.branch }}" \
             "${GITHUB_REPOSITORY}"
 
-      # 每次构建都新建分支，仓库体积会持续增长，只保留最近 4 个。
+      # 只保留最近 4 个产物分支。
       - name: 清理历史产物分支
         if: always()
         continue-on-error: true
@@ -530,7 +434,7 @@ jobs:
             echo "**分支内容**"
             echo ""
             echo '```'
-            # 分支只收固件、元数据与软件源；SDK/ImageBuilder/工具链归档只随 Release 发布。
+            # 分支只收固件、元数据与软件源，不含构建工具归档。
             branch_images=$(find staging/images -type f ! -name '*.tar.zst' 2>/dev/null | wc -l)
             branch_packages=$(find staging/packages -type f 2>/dev/null | wc -l)
             [ -d staging/images ] && printf '%-8s %s 个文件\n' images "$branch_images"
