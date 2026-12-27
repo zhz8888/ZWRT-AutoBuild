@@ -167,7 +167,7 @@ Release 发布失败时仍可用 `assets` 继续发布分支；任务摘要中�
 │   ├── prepare-tree.sh                   # 克隆外部软件包仓库、更新安装 feeds
 │   ├── aurora-default-theme.sh           # 把 Aurora 设为默认 LuCI 主题
 │   ├── apply-patches.sh                  # 应用 scripts/patches/ 下的上游修正补丁
-│   ├── patches/                          # luci 与 fwupdate 的上游修正补丁
+│   ├── patches/                          # luci、fwupdate 与版本显示的上游修正补丁
 │   ├── gen-config.py                     # 扫描机型、生成固定的全量 .config、清理孤立子选项
 │   ├── validate-config.sh                # 校验配置（含全量开关）并执行 defconfig
 │   ├── download-tool.sh                  # 下载工具：GitHub 文件走 gh-proxy.com，其余按原地址

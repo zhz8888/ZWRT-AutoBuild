@@ -298,13 +298,17 @@ def main() -> int:
         "CONFIG_TARGET_ROOTFS_SQUASHFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS=y",
         "CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y",
-        # 版本字段分两段写入；未设置 CONFIG_VERSION_CODE 时，DISTRIB_DESCRIPTION/banner
-        # 与镜像文件名还会包含上游 REVISION（%C），不只是这里的短哈希。
+        # 文件名只保留 VERSION_NUMBER 里的一段短哈希：显式让版本号参与固件、SDK、
+        # ImageBuilder 与工具链文件名，并关闭上游 VERSION_CODE_FILENAMES，避免
+        # 浅克隆下 REVISION 的 r0-<同一哈希> 再次追加。系统主显示去重见
+        # scripts/patches/fix-version-display-duplicate-hash.patch。
         # VERSIONOPT 依赖 IMAGEOPT，缺一会被 defconfig 丢弃。
         "CONFIG_IMAGEOPT=y",
         "CONFIG_VERSIONOPT=y",
         f'CONFIG_VERSION_DIST="{version_dist}"',
         f'CONFIG_VERSION_NUMBER="{version_number}"',
+        "CONFIG_VERSION_FILENAMES=y",
+        "# CONFIG_VERSION_CODE_FILENAMES is not set",
     ]
 
     # 始终全量构建并打包 SDK、ImageBuilder 与工具链。

@@ -156,6 +156,11 @@ distfeeds target 源问题，对应的四个旧补丁已删除。`scripts/patche
 - **移除 `luci-theme-design`**（`remove-luci-theme-design.patch`）：它被写死在
   `zte` 与 `zx279131` 的 `DEVICE_PACKAGES` 里，只改 `.config` 会被 `defconfig`
   拉回。补丁同时删掉把默认主题指向 design 的 `99-zx279133-theme`。
+- **版本显示去重**（`fix-version-display-duplicate-hash.patch`）：去掉 base-files 的
+  `DISTRIB_DESCRIPTION`、`/etc/banner` 与 os-release `OPENWRT_RELEASE` 末尾由上游 `%C` 追加的
+  `r0-<短哈希>`。`gen-config.py` 同时固定 `CONFIG_VERSION_FILENAMES=y`、关闭
+  `CONFIG_VERSION_CODE_FILENAMES`，所以系统主显示与镜像文件名只保留版本号中的一段短哈希。
+  `DISTRIB_REVISION`、`/etc/openwrt_version`、`BUILD_ID` 等内部字段及 fwupdate 解析逻辑不变。
 - **固件在线升级验签**：`fix-fwupdate-verify-signed-releases.patch` 让 `fwupdate`
   依赖 `usign`，按内置 Ed25519 公钥验证签名清单，**按运行目标的 `DISTRIB_TARGET`
   选择 `profiles.json` 或 `profiles-<目标ID>.json`**，兼容解析 v4.0 与旧 Weekly

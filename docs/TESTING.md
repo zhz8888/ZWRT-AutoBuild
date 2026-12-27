@@ -15,6 +15,7 @@
 
 ```bash
 bash tests/test-gen-config-all-packages.sh
+bash tests/test-version-display.sh
 bash tests/test-gen-config-iptv.sh
 bash tests/test-t60g-disabled.sh
 bash tests/test-host-llvm.sh
@@ -58,6 +59,7 @@ CI 测试中的 `make` 为本地假命令，`curl` 仅在下载工具测试中�
 | 测试脚本 | 覆盖重点 |
 | :--- | :--- |
 | [test-gen-config-all-packages.sh](../tests/test-gen-config-all-packages.sh) | 全量用户态包、内核模块与 SDK/ImageBuilder/工具链配置始终开启，旧开关无效 |
+| [test-version-display.sh](../tests/test-version-display.sh) | 镜像文件名与系统主显示只保留一段短哈希，内部修订字段与 fwupdate 解析字段保持兼容 |
 | [test-gen-config-iptv.sh](../tests/test-gen-config-iptv.sh) | IPTV 包仅编译为 `=m`，纯路由器不携带，旧 `EXTRA_PACKAGES` 调用不回退 |
 | [test-t60g-disabled.sh](../tests/test-t60g-disabled.sh) | 暂时停建机型 `ruijie_t60g` 从矩阵、配置、包列表排除，手动点名时报错 |
 | [test-host-llvm.sh](../tests/test-host-llvm.sh) | `setup-host-llvm.sh` 登记/幂等/错误分支，工作流不再独立构建 SDK 或使用缓存 |
@@ -87,6 +89,22 @@ CI 测试中的 `make` 为本地假命令，`curl` 仅在下载工具测试中�
 
 **夹具/模拟**：自建最小 `target/linux` 目录树调用真实的 `gen-config.py`，不访问网络、
 不执行编译；断言由内嵌 Python 完成。
+
+#### `tests/test-version-display.sh`
+
+**覆盖**：用只含 `zte_f7005tv3` 的最小目标树调用真实的 `scripts/gen-config.py`，断言生成配置中
+`CONFIG_VERSION_DIST="ZWRT"`、`CONFIG_VERSION_NUMBER="v4.0 20261227 235d0a4"`、
+`CONFIG_VERSION_FILENAMES=y` 与 `# CONFIG_VERSION_CODE_FILENAMES is not set` 各恰好出现一次，
+且无启用的 `CONFIG_VERSION_CODE_FILENAMES` 赋值；同时检查 `validate-config.sh` 对两个文件名开关都有校验。
+然后构造与上游 next 原始模板一致的临时 Git 仓库，对 `scripts/patches/fix-version-display-duplicate-hash.patch`
+执行 `git apply --check`、`git apply` 与反向检查，按上游 `version.mk` 的占位符规则替换为实际版本参数
+`ZWRT`、`v4.0 20261227 235d0a4`、`r0-235d0a4`，断言 `DISTRIB_DESCRIPTION`、`/etc/banner` 版本行、
+`PRETTY_NAME`、`OPENWRT_RELEASE` 都只含一次 `235d0a4`，`DISTRIB_RELEASE` 与 `VERSION_ID` 正确；
+`DISTRIB_REVISION`、`/etc/openwrt_version` 对应的 `%C`、`BUILD_ID` 仍保留内部 `r0-235d0a4`。
+最后按上游 `IMG_PREFIX` 规则核对文件名前缀为 `zwrt-v4.0-20261227-235d0a4-zte-zx279133-zte_f7005tv3`。
+
+**夹具/模拟**：最小目标树、原始 base-files 模板（banner、openwrt_release、os-release，另附原样的 openwrt_version 文件用于确认其未被修改）与临时 Git 仓库；
+不访问网络、不执行真实编译，版本模板渲染由内嵌 Python 按 `%D`/`%V`/`%v`/`%C`/`%R` 规则模拟。
 
 #### `tests/test-gen-config-iptv.sh`
 
@@ -298,6 +316,8 @@ target 各 1 个 `.bin` 文件（`dev-a.bin`、`dev-b.bin`），另有 3 个 `ta
 
 - **配置**：全量开关（用户态包、非共享包、内核模块、SDK、ImageBuilder、独立工具链）、
   互斥软件包、IPTV 套件的 `=m`/按机型隔离、暂时停建机型的显式关闭与手动点名报错。
+- **版本显示**：`CONFIG_VERSION_FILENAMES=y` 与 `CONFIG_VERSION_CODE_FILENAMES` 关闭；版本显示模板补丁
+  可正反向应用，系统主显示与文件名只留一段短哈希，内部修订字段与 fwupdate 解析依赖保持不变。
 - **工作流**：作业/runner/工具版本约定、无独立 SDK 作业和跨次缓存、提交与日期来源、
   宿主 LLVM 登记、gitea 工作流摘要步骤的语法与发布摘要内容。
 - **退出语义**：`build.sh` 的 `rc=0/1/2` 及关键产物校验；`publish-release.sh` 的草稿后发布、

@@ -119,13 +119,26 @@ if [ "$rc" -eq 0 ]; then
 fi
 
 # 版本字段依赖默认关闭的 IMAGEOPT 与 VERSIONOPT，缺少时会被 defconfig 丢弃。
-# 未设置 CONFIG_VERSION_CODE 时，DISTRIB_DESCRIPTION/banner 还会附加上游 REVISION（%C）。
+# 文件名只保留一段短哈希：VERSION_NUMBER 必须参与文件名，VERSION_CODE_FILENAMES
+# 必须在 defconfig 后仍关闭，否则上游 REVISION 的 r0-<同一哈希> 会再次追加。
 for opt in IMAGEOPT VERSIONOPT; do
   if ! grep -q "^CONFIG_${opt}=y$" .config; then
     echo "::error::CONFIG_${opt} 未开启；版本号会被 defconfig 丢弃"
     rc=1
   fi
 done
+
+if ! grep -q '^CONFIG_VERSION_FILENAMES=y$' .config; then
+  actual=$(grep '^CONFIG_VERSION_FILENAMES=' .config || echo "(未设置)")
+  echo "::error::CONFIG_VERSION_FILENAMES 未开启；版本号中的短哈希会从文件名消失，实际为 ${actual}"
+  rc=1
+fi
+
+if ! grep -qx '# CONFIG_VERSION_CODE_FILENAMES is not set' .config || grep -q '^CONFIG_VERSION_CODE_FILENAMES=' .config; then
+  actual=$(grep 'CONFIG_VERSION_CODE_FILENAMES' .config || echo "(未设置)")
+  echo "::error::CONFIG_VERSION_CODE_FILENAMES 必须关闭；否则上游 REVISION 的 r0-<短哈希> 会重复进入文件名，实际为 ${actual}"
+  rc=1
+fi
 
 if ! grep -q '^CONFIG_VERSION_NUMBER="v4\.0 [0-9]\{8\} [0-9a-f]\{7,40\}"$' .config; then
   actual=$(grep '^CONFIG_VERSION_NUMBER=' .config || echo "(未设置)")

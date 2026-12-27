@@ -17,6 +17,7 @@
 | [`fix-luci-missing-buildpackage.patch`](../scripts/patches/fix-luci-missing-buildpackage.patch) | 13 个 luci 包缺 `BuildPackage` 调用，编译阶段直接失败（v4.0 新增的 zmesh/luci-app-fwupdate/luci-app-lxc/luci-theme-aerowrt/zte-audit/zte-fttr/zx279131-pon 等） |
 | [`remove-luci-theme-design.patch`](../scripts/patches/remove-luci-theme-design.patch) | 从三处 `DEVICE_PACKAGES` 移除 design 主题，并删除把默认主题指向它的 uci-defaults |
 | [`fix-fwupdate-verify-signed-releases.patch`](../scripts/patches/fix-fwupdate-verify-signed-releases.patch) | 本仓库的 fwupdate 签名验签改造（Ed25519 发布清单、目标 profiles、SHA-256 校验） |
+| [`fix-version-display-duplicate-hash.patch`](../scripts/patches/fix-version-display-duplicate-hash.patch) | base-files 的 `DISTRIB_DESCRIPTION`、`/etc/banner` 与 os-release `OPENWRT_RELEASE` 去掉 `%C`，系统主显示只保留版本号中的一段短哈希 |
 
 各补丁对应的镜像行为见：
 
@@ -25,6 +26,11 @@
 - `remove-luci-theme-design.patch`：与 `aurora-default-theme.sh` 配合，使镜像只保留
   `luci-theme-bootstrap` 与默认的 `luci-theme-aurora`，详见
   [默认主题](PACKAGE-SELECTION.md#五默认主题)。
+- `fix-version-display-duplicate-hash.patch`：只改 `package/base-files/files/etc/openwrt_release`、
+  `etc/banner` 与 `usr/lib/os-release` 三个显示模板，把 `%D %V %C` / `%D %V, %C` 收敛为 `%D %V`。
+  配合 `gen-config.py` 关闭 `CONFIG_VERSION_CODE_FILENAMES`，镜像文件名与系统主显示只剩下
+  `CONFIG_VERSION_NUMBER` 中的一段短哈希；`DISTRIB_REVISION`、`/etc/openwrt_version`、`BUILD_ID`
+  等内部字段以及 fwupdate 使用的 `DISTRIB_RELEASE`、`profiles.json` 的 `version_number` 不变。
 - `fix-fwupdate-verify-signed-releases.patch`：让 `fwupdate` 依赖 `usign` 并按内置公钥
   验签；紧随其后的 `install-firmware-signing-key.sh` 把仓库固定的公钥铺进 `fwupdate`
   包，供镜像安装到只读 rootfs。密钥管理、设备端行为与信任边界见

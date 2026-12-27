@@ -33,7 +33,7 @@
 | [脚本参考](SCRIPTS.md) | `scripts/` 下全部 25 个 shell 脚本与 `gen-config.py` 的功能参考：用途、用法、参数与环境变量、流程、产物、退出与失败语义、调用链及维护注意 |
 | [测试说明](TESTING.md) | `tests/` 离线回归测试的运行方式与依赖、逐项测试覆盖内容、Gitea 模拟桩、常见验证项与限制 |
 | [软件包选择与镜像定制](PACKAGE-SELECTION.md) | 编译范围、全机型通用包、仅光口机型的 IPTV 套件、仅 USB 机型的扩展、额外软件包、固定 rootfs 槽位限制、Aurora 默认主题、孤立子选项清理 |
-| [上游修正补丁](UPSTREAM-PATCHES.md) | `scripts/patches/` 当前保留的三项补丁、幂等应用、随 next 演进移除的历史补丁 |
+| [上游修正补丁](UPSTREAM-PATCHES.md) | `scripts/patches/` 当前保留的四项补丁、幂等应用、随 next 演进移除的历史补丁 |
 | [支持机型](DEVICES.md) | 32 款机型的统一构建清单：机型名称、Profile、芯片 / 内存 / 闪存、接口规格、定义位置与固件刷机说明，以及构建限制；实际信息以上游项目 README 为准 |
 | [发布产物与版本](RELEASES.md) | Gitea Release 附件与压缩包布局、`ci-artifact` 分支 feeds 结构、发布命名、固件内部版本号与 32 字节固件头约束 |
 | [签名与验签](SIGNING.md) | apk 索引签名、Ed25519 固件发布清单、设备端 `fwupdate` 强制验签、宿主机验签、密钥轮换与安全边界 |
