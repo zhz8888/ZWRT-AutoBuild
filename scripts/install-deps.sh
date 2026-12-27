@@ -9,7 +9,7 @@ bash "$SCRIPT_DIR/configure-apt-mirror.sh"
 
 sudo apt-get update -qq
 # 全量软件包模式会选中依赖 BPF 的包；setup-host-llvm.sh 使用宿主 clang/llvm
-# 作为预编译 BPF 工具链，避免 SDK 作业从源码编译 llvm-bpf（约 60–90 分钟）。
+# 作为预编译 BPF 工具链，避免全量构建从源码编译 llvm-bpf（约 60–90 分钟）。
 sudo apt-get install -y --no-install-recommends \
   autoconf automake autopoint bc binutils bison bzip2 build-essential \
   clang cmake cpio curl device-tree-compiler diffstat file flex gawk \

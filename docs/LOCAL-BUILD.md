@@ -4,7 +4,9 @@
 或不经 Gitea Actions 调度，直接在本地手动构建固件。
 
 本机实测环境：Ubuntu 24（Unraid 上的 LXC 容器），40 核 / 62 GB 内存，
-`/` 可用 202 GB，单次完整 `make world` 约 34 分钟。
+`/` 可用 202 GB。早期默认裁剪配置下，单次完整 `make world` 约 34 分钟；现在脚本固定
+全量编译全部可选软件包与内核模块，并打包 SDK、ImageBuilder 与独立工具链，耗时与
+磁盘占用会明显更高，首次本地构建请预留充足时间与空间。
 
 ---
 
@@ -165,10 +167,10 @@ distfeeds target 源问题，对应的四个旧补丁已删除。`scripts/patche
 同一代码块中的 `setup-host-llvm.sh` 会把宿主机上的 `clang`、`llc`、`opt`、`llvm-dis`、
 `llvm-strip` 登记为源码树的预编译 BPF 工具链：生成 `llvm-bpf/.llvm-version`，并把
 `llvm-bpf/bin` 链接到宿主 LLVM 的 bin 目录，Kconfig 因而选择 `USE_LLVM_PREBUILT`。
-**全量模式（`BUILD_ALL_PACKAGES=1`）必须执行这一步**：`CONFIG_ALL` 会选中依赖 eBPF
-的包并触发 `NEED_BPF_TOOLCHAIN`，未登记时上游默认从源码编译一整份 `llvm-bpf`
-（实测 60–86 分钟，也是之前 SDK 作业超时的根因）。登记对默认模式无副作用，
-`validate-config.sh` 会拦截回落到 `CONFIG_USE_LLVM_BUILD` 的配置。
+**每次全量构建都必须执行这一步**：`CONFIG_ALL` 会选中依赖 eBPF 的包并触发
+`NEED_BPF_TOOLCHAIN`，未登记时上游默认从源码编译一整份 `llvm-bpf`（实测 60–86 分钟，
+会显著拖长从零构建）。登记不改变任何软件包选择，`validate-config.sh` 会拦截回落到
+`CONFIG_USE_LLVM_BUILD` 的配置。
 
 ### 5. 生成配置
 
@@ -195,17 +197,18 @@ IPTV 套件不通过 `EXTRA_PACKAGES` 传入：`gen-config.py` 固定把 `luci-a
 > 相互独立的干净环境，本地要得到可复现的每目标归档，也应为两个 target 各准备一份
 > 源码树（或至少 `make dirclean` 后重新 prepare）。
 
-配置开关：
+配置行为与环境变量：
 
 | 变量 | 默认 | 作用 |
 | :--- | :--- | :--- |
 | `ZWRT_TARGET` | `zte/zx279133` | 本次构建的 target：`zte/zx279133` 或 `zx279131/generic` |
-| `BUILD_ALL_PACKAGES` | 关 | 开 `CONFIG_ALL`，拉入 feeds 里上千个包 |
-| `BUILD_ALL_KMODS` | 关 | 开 `CONFIG_ALL_KMODS`，全量编内核模块 |
-| `DEVICES_INPUT` | 空 | 只编指定机型（空格分隔），留空为当前 target 全部；不能混入另一 target 的 slug |
+| `DEVICES_INPUT` | 空 | 仅本地调试可选：只编指定机型（空格分隔），留空为当前 target 全部；不能混入另一 target 的 slug；CI 始终留空，构建全部机型 |
+| `EXTRA_PACKAGES` | 空 | 每台设备额外追加并安装的软件包（空格分隔） |
 
-上游 next 已修复 master 时代内核 7.3 的 kmod 声明缺陷；全量编仍会拉入大量与
-光猫无关的模块并拖长构建，所以默认只编 `DEVICE_PACKAGES` 所需。
+`gen-config.py` 始终生成全量配置：全部机型、全部可选内核模块与用户态软件包，并同时打包
+SDK、ImageBuilder 与独立工具链；不再有 `BUILD_ALL_PACKAGES` / `BUILD_ALL_KMODS` 开关。
+上游 next 已修复 master 时代内核 7.3 的 kmod 声明缺陷，全量编仍会拉入大量与光猫无关的
+模块并拖长构建；本地调试可自行用 `DEVICES_INPUT` 缩小机型范围，但包与工具链范围仍为全量。
 版本号环境变量 `ZWRT_SHA_SHORT`、`BUILD_DATE` 仍必须提供（CI 自动写入）。
 
 ### 6. 校验配置并 defconfig
@@ -218,7 +221,7 @@ bash scripts/validate-config.sh zwrt
 
 该脚本做以下校验与整理：
 
-1. `make defconfig` 展开完整配置
+1. `make defconfig` 展开完整配置，并确认全量开关（`CONFIG_ALL`、`CONFIG_ALL_NONSHARED`、`CONFIG_ALL_KMODS`、`CONFIG_SDK`、`CONFIG_IB`、`CONFIG_MAKE_TOOLCHAIN`）仍为 `y`
 2. 确认没有回落到从源码编译 `llvm-bpf`（`CONFIG_USE_LLVM_BUILD`），且预编译 BPF 工具链可执行
 3. 确认 `EXTRA_PACKAGES` 没被依赖裁剪、IPTV 四包均为 `=m` 且只追加到光口机型，确认 `luci-theme-design` 确实缺席；按 `ZWRT_TARGET` 统计实际启用的机型符号
 4. 确认 `usign` 被选中且 `fwupdate` 的内嵌公钥已经铺设
@@ -235,7 +238,7 @@ bash scripts/validate-config.sh zwrt
 bash scripts/download-sources.sh zwrt
 ```
 
-约 1.2 GB、117 个文件。失败不会中断构建，但**必须看失败清单**——缺失的包会
+历史默认配置实测约 1.2 GB、117 个文件；全量配置会下载更多源码包。失败不会中断构建，但**必须看失败清单**——缺失的包会
 拖到编译阶段才失败，届时日志里只有一行与真正原因相距很远的
 `missing dependencies`。
 
@@ -263,6 +266,11 @@ tools → toolchain → target/compile → package/compile
       → package/index → profiles.json → checksum
 ```
 
+因为全量开关固定打开，前面的 tools、toolchain、target/compile、package/compile 会从零产出
+宿主机工具、交叉工具链、内核、全部用户态软件包与内核模块；最后的 target/install 还会打包
+SDK、ImageBuilder 与独立工具链归档（位于 `bin/targets/<target>/` 下的 `*.tar.zst`）。整个流程
+不复用上次的构建产物或缓存。
+
 **为什么必须一次编完**：kmod 包依赖 `kernel (=<版本>~<vermagic>)`，而
 vermagic 是内核配置的 md5。分两次编译会得到不同 vermagic，kmod 就装不进
 镜像。这也是不能用「先编内核、再编软件包」拆分开跑的原因。
@@ -272,12 +280,12 @@ vermagic 是内核配置的 md5。分两次编译会得到不同 vermagic，kmod
 | 码 | 含义 | 处理 |
 | :---: | :--- | :--- |
 | 0 | 完全成功 | — |
-| 1 | 关键产物缺失（无镜像或无内核包） | 构建失败 |
-| 2 | 部分包失败，但镜像与内核已产出 | 产物可用 |
+| 1 | 关键产物缺失（无镜像、内核包、SDK、ImageBuilder 或独立工具链归档之一） | 构建失败 |
+| 2 | 部分可选包失败，但镜像、内核与全部构建工具归档已产出 | 产物可用 |
 
 区分后两者是有意的：feeds 里相当一批包（rust、net-tools、softethervpn 等）
-在较新工具链上本就编不过，与 ZTE 光猫无关；但内核或镜像缺失意味着产物
-不可用。
+在较新工具链上本就编不过，与 ZTE 光猫无关；但内核、镜像或任一构建工具归档缺失
+意味着本次全量构建不完整，产物不可用。
 
 ### 9. 收集与打包
 
@@ -287,17 +295,21 @@ bash scripts/collect-images.sh zwrt "out/images/$ZWRT_TARGET"
 bash scripts/pack-packages.sh zwrt "dist/$ZWRT_TARGET"
 ```
 
-`pack-packages.sh` 为当前 target 产出两种形态：Release 用的 `tar.gz` 压缩包
-（文件名带 `<目标ID>`，内部结构与 OpenWrt 软件源一致），以及 ci-artifact 分支用的
-原始 `.apk`（`packages/` 与 `kmods/<内核版本>-<发布号>-<vermagic>/`）。
-`compose-release.sh` 负责把多个目标目录展平；`publish-branch.sh` 按
-`packages/<board>/<subtarget>/build-meta.env` 读取每个目标的 vermagic 后写入分支。
+`collect-images.sh` 把该 target 的固件镜像、元数据以及 SDK、ImageBuilder、独立工具链归档
+（`zwrt-sdk-*.tar.zst`、`zwrt-imagebuilder-*.tar.zst`、`zwrt-toolchain-*.tar.zst`）收进
+`out/images/<target>/`。`pack-packages.sh` 为当前 target 产出两种形态：Release 用的
+`tar.gz` 压缩包（文件名带 `<目标ID>`，内部结构与 OpenWrt 软件源一致），以及 ci-artifact
+分支用的原始 `.apk`（`packages/` 与 `kmods/<内核版本>-<发布号>-<vermagic>/`）。
+
+`compose-release.sh` 负责把多个目标目录展平并把上述 `.tar.zst` 一并列入发布清单与签名覆盖；
+`publish-branch.sh` 按 `packages/<board>/<subtarget>/build-meta.env` 读取每个目标的 vermagic
+后写入分支，但不会把只随 Release 发布的 SDK/ImageBuilder/工具链归档写进 `ci-artifact` 分支。
 完整本地发布模拟可把两个目标产物放到同一根目录：`out/release/{images,packages}/<board>/<subtarget>/`。
 
 ### 10. 签名与验证发布（本地）
 
 仅打包而不发布时不会自动签名。需要模拟发布时，使用独立的固件私钥
-（不要把私钥写进仓库或带进构建缓存）：
+（不要把私钥写进仓库、构建产物或缓存）：
 
 ```bash
 export USIGN="$PWD/tools/usign/usign"
@@ -418,13 +430,13 @@ make target/install V=s
 
 | 项目 | CI | 本地 |
 | :--- | :--- | :--- |
-| 磁盘准备 | CI 自动处理 | 通常不需要 |
-| 工具链 | 复用 SDK 缓存 | 首次全编，之后增量 |
-| 源码包 | 每次直连下载（约 1.2 GB） | 保留 `dl/` 跨次复用，慢时走镜像 |
+| 磁盘准备 | 每次先清理上次残留，从空工作目录开始 | 通常不需要；复现 CI 前应清空构建树 |
+| 工具链 | 每次从零重新编译，不复用缓存 | 首次全编，之后可增量复用本地产物 |
+| SDK 与构建工具归档 | 随每次构建全量产出并进入 Release | 相同脚本产出；是否保留由本地目录决定 |
+| 源码包 | 每次重新下载（不复用 `dl/`） | 保留 `dl/` 跨次复用，慢时走镜像 |
 | 并行度 | 受可用并行度限制 | 可用 `nproc` 全开 |
 | 日志 | 上传为 artifact | 落在本地，便于反复比对 |
 
-CI 不缓存 `dl/`：完整构建后该目录接近 10 GiB，压缩与保存本身耗时，
-还会挤占 SDK 工具链的缓存配额。本地仍应保留 `dl/`。
-
-其余脚本完全共用，本地跑通即代表 CI 逻辑无误。
+CI 不使用任何跨次缓存：每次构建都清空 `zwrt/`、`out/`、`dist/` 等目录，重新下载源码包，
+并重新编译工具链与全部软件包。本地调试可以保留构建树以加速增量构建；需要复现 CI 结果时
+应从干净目录开始。其余脚本完全共用，本地跑通即代表 CI 逻辑无误。

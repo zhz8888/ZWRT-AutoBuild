@@ -4,7 +4,8 @@
 # 用法: compose-release.sh <产物根目录> <发布标签> <发布名称>
 #
 # Gitea Release 的附件是扁平的，因此把子目录中的文件全部移动到根目录。
-# 固件（.bin/.itb）与压缩包（.tar.gz）文件名已带目标标识，互不冲突。
+# 固件（.bin/.itb）、软件包压缩包（.tar.gz）与构建工具归档（.tar.zst）
+# 文件名已带目标标识，互不冲突。
 # 元数据文件（profiles.json / *.buildinfo）来自多个 target 时会重名：
 # 主目标 zte/zx279133 沿用原文件名（旧脚本兼容），其余目标加 <目标ID>- 前缀。
 set -euo pipefail
@@ -72,7 +73,7 @@ while IFS= read -r -d '' f; do
 # 这两层目标目录顶层的文件；packages/<target>/packages/ 等原始包目录里的
 # Packages.manifest、索引等不是 Release 附件，不能一并展平。
 done < <(find "$ASSETS" -mindepth 4 -maxdepth 4 -type f \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' \
-     -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \
+     -o -name '*.tar.zst' -o -name 'profiles.json' -o -name '*.manifest' -o -name '*.buildinfo' \
      -o -name 'public-key.pem' \) -print0)
 
 # 未拆目标目录的平铺输入（测试与旧调用）保持原样；只清理剩余子目录。
@@ -85,10 +86,10 @@ if [ "$n" -eq 0 ]; then
 fi
 
 # 清单覆盖发布目录里除说明与清单自身以外的全部附件：固件、软件包、
-# apk 公钥以及按目标的 profiles/buildinfo 元数据。fwupdate 依赖签名后的
+# apk 公钥、构建工具归档以及按目标的 profiles/buildinfo 元数据。fwupdate 依赖签名后的
 # profiles.json 选择与当前设备匹配的镜像，因此元数据也必须有哈希保护。
 ( cd "$ASSETS" && find . -maxdepth 1 -type f \
-    \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' -o -name 'public-key.pem' \
+    \( -name '*.bin' -o -name '*.itb' -o -name '*.tar.gz' -o -name '*.tar.zst' -o -name 'public-key.pem' \
        -o -name 'profiles.json' -o -name 'profiles-*.json' -o -name '*.manifest' -o -name '*.buildinfo' \) -print0 \
     | sort -z | xargs -0 -r sha256sum > sha256sums.txt )
 cat "$ASSETS/sha256sums.txt"
@@ -111,6 +112,7 @@ KVER="${ZWRT_KVER:-unknown}"
   echo ""
   echo "* \`*-squashfs-sysupgrade.bin\` / \`*-initramfs.itb\` —— 固件镜像，每台设备一套"
   echo "* \`zwrt-packages-<目标ID>-*.tar.gz\` / \`zwrt-kmods-<目标ID>-*.tar.gz\` —— 每个 target 一套软件包与内核模块仓库"
+  echo "* \`zwrt-sdk-*.tar.zst\` / \`zwrt-imagebuilder-*.tar.zst\` / \`zwrt-toolchain-*.tar.zst\` —— 各 target 的 SDK、ImageBuilder 与独立交叉工具链归档"
   echo "* \`profiles.json\`（主目标 zte/zx279133）/ \`profiles-<目标ID>.json\` —— 各目标已签名机型与镜像元数据"
   echo "* \`public-key.pem\` —— apk 软件包索引签名公钥；旧镜像需放入 \`/etc/apk/keys/\` 才能信任本仓库"
   echo "* \`sha256sums.txt\` / \`sha256sums.txt.sig\` —— 发布清单及其 Ed25519 分离式签名，覆盖以上全部附件与构建元数据"

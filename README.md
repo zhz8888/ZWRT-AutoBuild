@@ -14,11 +14,11 @@ ZWRT AutoBuild 只包含流水线编排与构建脚本，不包含 ZWRT 源码�
 
 本项目的固件和软件包构建已迁移至本地搭建的 Gitea Actions，以加快构建速度并减少公共资源占用。
 
-Gitea Actions 工作流每周自动运行一次，也可手动触发。它沿用上游 `next`（ZWRT v4.0）的构建体系，按 target 矩阵分别构建 `zte/zx279133` 与 `zx279131/generic` 两个目标的固件，并将镜像、用户态软件包仓库与配套的内核模块仓库一起发布。默认只编译镜像所需的软件包与内核模块；全量仓库构建需手动开启。
+Gitea Actions 工作流每周自动运行一次，也可手动触发。每次触发都在本地搭建的 Gitea Actions 上、于清空上次残留的工作目录中从零开始全量构建，不复用源码树、工具链、SDK、源码包或其他跨次缓存。它沿用上游 `next`（ZWRT v4.0）的构建体系，按 target 矩阵分别构建 `zte/zx279133` 与 `zx279131/generic` 两个 target 的全部机型镜像，同时编出全量用户态软件包与内核模块，并产出 SDK、ImageBuilder 与独立交叉工具链归档。
 
 - **双目标独立构建。** 矩阵中的独立作业分别构建并打包 `zte/zx279133` 与 `zx279131/generic`，两者互斥的 Kconfig 配置不能合并进同一份 `.config`。
 - **输入可追溯。** 构建前先将上游 `ref` 解析为完整 40 位提交哈希，供全部作业共用；外部仓库固定到工作流中的提交，上游提交记录在 Release 说明与 `BUILD-INFO.md` 中。
-- **克制的镜像，全量按需开启。** 固定追加的通用 LuCI 应用、仅光口机型安装的 IPTV 套件、仅 USB 机型的 CIFS/Samba 扩展与默认 Aurora 主题都按机型应用。需要全量用户态与内核模块仓库时，可通过手动参数开启。
+- **全量编译，镜像按机型定制。** 每次构建都全量编译所有可选用户态软件包与内核模块，并编出 SDK、ImageBuilder 与独立工具链；镜像仍只安装各机型需要的组件：固定追加的通用 LuCI 应用、仅光口机型安装的 IPTV 套件、仅 USB 机型的 CIFS/Samba 扩展与默认 Aurora 主题。
 - **T60G 暂时停建。** 上游 `7de14a2c` 的 `ruijie_t60g` 虽已声明构建 `sysupgrade.bin`，但 NAND 仍是原厂分区：可写的只有 28 MiB `kernel0` 固件槽位与用于 `/etc` overlay 的 4 MiB `persist`，其余 OEM 分区只读，完整 rootfs 放不进 `kernel0`（扣除坏块预留后上限 27.5 MiB）；本仓库已在 `scripts/gen-config.py` 的 `DISABLED_DEVICES` 中暂时排除该机型，待上游放开其他可写分区后再恢复。
 - **软件源与更新签名。** apk 索引使用固定的 EC P-256 密钥签名，固件镜像、软件包压缩包与更新元数据由 Ed25519 发布清单保护。构建出的镜像中随附的新版 `fwupdate` 会强制验签；升级前提见[签名与验签](docs/SIGNING.md)。
 
@@ -52,7 +52,7 @@ Gitea Actions 工作流每周自动运行一次，也可手动触发。它沿用
 bash scripts/verify-release.sh /path/to/release-assets
 ```
 
-仅在验签成功后，才考虑人工安装或刷写。Release 提供固件与压缩后的软件包/内核模块仓库；原始 `.apk` 目录发布在 `ci-artifact` 分支。发布格式见[发布产物与版本](docs/RELEASES.md)，签名机制、验签边界与升级前提见[签名与验签](docs/SIGNING.md)，官方源能装什么见[官方源可用范围](docs/OFFICIAL-FEED-COMPAT.md)。
+仅在验签成功后，才考虑人工安装或刷写。Release 提供固件、压缩后的软件包/内核模块仓库，以及 SDK、ImageBuilder 与独立交叉工具链归档；原始 `.apk` 目录发布在 `ci-artifact` 分支。发布格式见[发布产物与版本](docs/RELEASES.md)，签名机制、验签边界与升级前提见[签名与验签](docs/SIGNING.md)，官方源能装什么见[官方源可用范围](docs/OFFICIAL-FEED-COMPAT.md)。
 
 ### 本地构建
 
@@ -64,7 +64,7 @@ bash scripts/verify-release.sh /path/to/release-assets
 
 | 文档 | 内容 |
 | :--- | :--- |
-| [CI 流水线](docs/CI-PIPELINE.md) | Gitea Actions 触发方式与参数、提交固化、作业结构、SDK 缓存、构建退出码、脚本分工 |
+| [CI 流水线](docs/CI-PIPELINE.md) | 无缓存全量构建流程、触发方式与参数、提交固化、作业结构、构建退出码、脚本分工 |
 | [软件包选择与镜像定制](docs/PACKAGE-SELECTION.md) | 编译范围、全机型通用包、仅光口机型的 IPTV 套件、仅 USB 机型的扩展、额外软件包、固定 rootfs 槽位限制、默认主题、孤立子选项清理 |
 | [上游修正补丁](docs/UPSTREAM-PATCHES.md) | 对上游源码应用的补丁、幂等处理，以及随 `next` 演进移除的旧补丁 |
 | [支持机型](docs/DEVICES.md) | 32 款机型的统一构建清单：机型名称、Profile、芯片 / 内存 / 闪存、接口规格、定义位置与固件刷机说明；实际信息以上游项目 README 为准 |

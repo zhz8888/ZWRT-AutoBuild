@@ -63,5 +63,5 @@
 
 - 上游 next 的 `IMAGES :=` 显式留空的仅内存版机型只产出 `initramfs.itb`，这是正常设计；镜像与包的数量随上游机型、配置与 feeds 变化，实际结果以本次构建的 job 摘要、Release 清单与 `BUILD-INFO.md` 为准。
 - `zte_zxslc-sr7420` 需传入 `SR7420_UBOOT_BIN` / `SR7420_HEADER_BIN` 才产出 `sysupgrade.bin`。
-- 两个 target 必须分别构建；同一 `devices` 参数不能混入另一 target 的 slug。`lucky` 在固定 rootfs 槽位机型的取舍见[固定 rootfs 槽位机型不装 lucky](PACKAGE-SELECTION.md#固定-rootfs-槽位机型不装-lucky)。
+- 两个 target 必须分别构建；一次构建只启用其中一个 target 的机型，不会跨 target 混编。`lucky` 在固定 rootfs 槽位机型的取舍见[固定 rootfs 槽位机型不装 lucky](PACKAGE-SELECTION.md#固定-rootfs-槽位机型不装-lucky)。
 - 刷机前请自行确认机型、硬件版本与分区方案，并阅读上表链接的上游项目刷机文档；本仓库尚未在真机上验证产物的可刷写性。

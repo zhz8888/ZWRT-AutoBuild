@@ -22,6 +22,9 @@ mkdir -p "$ASSETS"
 printf 'firmware payload\n' > "$ASSETS/zwrt-v4.0-20261221-abcdef1-r0-abcdef1-zte-zx279133-test-squashfs-sysupgrade.bin"
 printf '{"metadata_version":"1.1"}\n' > "$ASSETS/profiles.json"
 printf 'CONFIG_TARGET_zte=y\n' > "$ASSETS/config.buildinfo"
+printf 'sdk archive\n' > "$ASSETS/zwrt-sdk-zte-zx279133-gcc-test.tar.zst"
+printf 'imagebuilder archive\n' > "$ASSETS/zwrt-imagebuilder-zte-zx279133-test.tar.zst"
+printf 'toolchain archive\n' > "$ASSETS/zwrt-toolchain-zte-zx279133-gcc-test.tar.zst"
 printf 'apk public key fixture\n' > "$ASSETS/public-key.pem"
 bash "$REPO_DIR/scripts/compose-release.sh" "$ASSETS" CI_TEST "CI TEST" >/dev/null
 grep -q '  \./profiles.json$' "$ASSETS/sha256sums.txt"
@@ -44,8 +47,9 @@ expect_fail "错误私钥签名" env USIGN="$USIGN" FIRMWARE_SIGN_KEY="$(cat "$W
 expect_fail "缺少私钥" env -u FIRMWARE_SIGN_KEY USIGN="$USIGN" \
   bash "$REPO_DIR/scripts/sign-release.sh" "$ASSETS" "$WORK/test.pub"
 [ ! -e "$ASSETS/sha256sums.txt.sig" ]
+# 不用 grep -q：pipefail 下 grep 提前退出会让仍在输出的脚本收到 SIGPIPE。
 env USIGN="$USIGN" FIRMWARE_SIGN_KEY="$(cat "$WORK/test.key")" \
-  bash "$REPO_DIR/scripts/sign-release.sh" "$ASSETS" "$WORK/test.pub" | grep -q '已签名发布清单'
+  bash "$REPO_DIR/scripts/sign-release.sh" "$ASSETS" "$WORK/test.pub" | grep '已签名发布清单' >/dev/null
 env USIGN="$USIGN" bash "$REPO_DIR/scripts/verify-release.sh" "$ASSETS" "$WORK/test.pub" >/dev/null
 echo "ok - 有效签名通过验签"
 

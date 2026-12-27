@@ -5,8 +5,10 @@
 自动化构建由 [`.gitea/workflows/zwrt-autobuild.yml`](../.gitea/workflows/zwrt-autobuild.yml) 编排，
 具体构建逻辑放在 [`scripts/`](../scripts) 中，可脱离 Gitea Actions 在本地运行。
 
-本文说明触发方式、提交固化、作业结构及构建退出码。签名与发布产物格式分别见
-[签名与验签](SIGNING.md) 和 [发布产物与版本](RELEASES.md)。
+每次构建都从零全量进行：不使用任何跨次缓存，也不复用上次的源码树、工具链、SDK 或源码包；
+每个 target 由单个 `build` job 跑完整 `make world`。本文说明触发方式、全量构建范围、提交固化、
+作业结构及构建退出码。签名与发布产物格式分别见 [签名与验签](SIGNING.md) 和
+[发布产物与版本](RELEASES.md)。
 
 ---
 
@@ -15,35 +17,43 @@
 | 方式 | 说明 |
 | :--- | :--- |
 | 定时 | 每周一次。UTC 周一 18:00，即**北京时间周二 02:00** |
-| 手动 | Gitea Actions 的 `workflow_dispatch`，可指定 ZWRT 引用、机型子集、编译范围、发布标签 |
+| 手动 | Gitea Actions 的 `workflow_dispatch`，可指定 ZWRT 引用与发布标签 |
 
 > 定时任务用 `0 18 * * 1`（按星期）而不是 `0 18 */7 * *`（按每月第几天）。
 > 后者会随月份重置，跨月时可能只隔 1 天或 3 天，并不是真正的 7 天周期。
 >
-> 工作流**不监听 push**：单次全量构建要一个多小时，每次提交都触发会白白消耗构建资源。
+> 工作流**不监听 push**：单次全量构建耗时很长，每次提交都触发会白白消耗构建资源。
 
 ### 手动运行参数
 
 | 参数 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `ref` | `next` | 要构建的 ZWRT 分支 / 标签 / 提交 |
-| `devices` | 空 | 机型 slug，空格分隔；留空表示构建全部机型 |
-| `build_packages` | `false` | 额外编出全量用户态软件包仓库（`CONFIG_ALL`） |
-| `build_all_kmods` | `false` | 额外全量编出内核模块（`CONFIG_ALL_KMODS`） |
 | `release_tag` | 空 | 发布标签，留空则自动使用 `CI_<北京时间>` |
 
-两个 `build_*` 开关**默认关闭**，只编镜像 `DEVICE_PACKAGES` 及其依赖。
-全量编会拉入 feeds 里上千个与光猫无关的包（rust、net-tools、softethervpn 等），
-既拖长构建，也会因工具链版本、缺依赖等原因大批失败。包级细节见
-[软件包选择与镜像定制](PACKAGE-SELECTION.md)。
+每次触发都会全量构建两个 target 的全部可用镜像（暂时停建的 `ruijie_t60g` 除外）、全部可选
+用户态软件包与内核模块，并产出 SDK、ImageBuilder 与独立交叉工具链归档。不再提供机型子集、
+全量包或全量内核模块的开关，`gen-config.py` 固定写入以下配置：
 
-全量模式还会选中 `bridger`、`qosify`、`unetd`（VXLAN）等依赖 eBPF 的包，它们会
+| 配置 | 作用 |
+| :--- | :--- |
+| `CONFIG_ALL=y` / `CONFIG_ALL_NONSHARED=y` | 编出 feeds 中全部可选用户态软件包（含非共享包） |
+| `CONFIG_ALL_KMODS=y` | 编出全部可选内核模块 |
+| `CONFIG_SDK=y` / `CONFIG_IB=y` / `CONFIG_MAKE_TOOLCHAIN=y` | 让 `make world` 的 `target/install` 阶段同时打包 SDK、ImageBuilder 与独立交叉工具链归档 |
+
+全量编会拉入 feeds 里与光猫无关的包（rust、net-tools、softethervpn 等），其中一部分可能因
+工具链版本、缺依赖等原因编译失败。`build.sh` 以 `IGNORE_ERRORS="n m"` 继续构建可选包，
+但只有镜像、内核、SDK、ImageBuilder 与独立工具链全部产出时才允许以 warning 继续。
+包级细节见 [软件包选择与镜像定制](PACKAGE-SELECTION.md)。
+
+全量配置还会选中 `bridger`、`qosify`、`unetd`（VXLAN）等依赖 eBPF 的包，它们会
 `select NEED_BPF_TOOLCHAIN`。上游默认在 `tools/compile` 里从源码编译 `llvm-bpf`，
-实测单个 target 就要 60–86 分钟，是 SDK 作业超时的根因。工作流在 SDK 与镜像作业
-里都调用 [`scripts/setup-host-llvm.sh`](../scripts/setup-host-llvm.sh)，把
-`install-deps.sh` 安装的宿主 LLVM 登记为预编译 BPF 工具链（`llvm-bpf/.llvm-version`
-与 `bin` 链接），让 Kconfig 走 `BPF_TOOLCHAIN_PREBUILT`，不改变软件包选择，也无需
-打开 `DEVEL`。`validate-config.sh` 会拦截回落到 `CONFIG_USE_LLVM_BUILD` 的配置。
+实测单个 target 就要 60–86 分钟。工作流在 `build` job 里调用
+[`scripts/setup-host-llvm.sh`](../scripts/setup-host-llvm.sh)，把 `install-deps.sh`
+安装的宿主 LLVM 登记为预编译 BPF 工具链（`llvm-bpf/.llvm-version` 与 `bin` 链接），
+让 Kconfig 走 `BPF_TOOLCHAIN_PREBUILT`，不改变软件包选择，也无需打开 `DEVEL`。
+`validate-config.sh` 会拦截回落到 `CONFIG_USE_LLVM_BUILD` 的配置，并确认前述全量开关
+在 `defconfig` 之后仍然开启。
 
 ---
 
@@ -68,46 +78,48 @@
 
 ## 三、作业结构
 
-四个 job，`prepare` 只做一次性解析，`build-sdk` 与 `build` 按 target 矩阵并行，`publish` 汇总：
+三个 job：`prepare` 只做一次性解析，`build` 按 target 矩阵并行地从零全量构建，`publish` 汇总并发布：
 
 | job | 超时 | 职责 |
 | :--- | ---: | :--- |
-| prepare 解析提交与构建目标 | 默认 | 解析唯一的 ZWRT 提交 sha；检出源码扫描两个 target 的机型定义，`gen-config.py --matrix` 输出本次需要构建的 target 列表，并计算北京时间日期 |
-| build-sdk 构建 SDK 工具链（矩阵） | 180 分钟 | 每个 target 分两步编宿主机工具与交叉工具链，把 `staging_dir` 打包进 Actions 缓存；命中缓存时直接复用。宿主 LLVM 作为预编译 BPF 工具链，不编 `llvm-bpf` |
-| build 构建镜像与软件包（矩阵） | 350 分钟 | 每个 target 独立检出、准备、配置、编译、打包、上传 artifact；解压缓存并注入工具链 stamp，跳过工具链重编；BPF 软件包用宿主 LLVM 编译 |
-| publish 发布 Release 与产物分支 | 60 分钟 | 下载全部 target 的 artifact、展平并隔离同名元数据、生成校验和、签名、创建 Gitea Release，并推送固件与原始 `.apk` 到 `ci-artifact` 分支 |
+| prepare 解析提交与构建目标 | 默认 | 解析唯一的 ZWRT 提交 sha；检出源码扫描两个 target 的机型定义，`gen-config.py --matrix` 输出本次需要构建的全部 target 列表，并计算北京时间日期 |
+| build 从零全量构建（矩阵） | 720 分钟 | 每个 target 在清理过残留的独立工作目录中检出、准备、配置，然后由一次完整 `make world` 从宿主机工具与交叉工具链开始编译：产出全部机型镜像、全部可选内核模块与用户态软件包，并在 `target/install` 阶段打包 SDK、ImageBuilder 与独立工具链归档；随后收集归档、打包软件包仓库并上传 artifact |
+| publish 发布 Release 与产物分支 | 180 分钟 | 下载全部 target 的 artifact、展平并隔离同名元数据、生成校验和、签名、创建 Gitea Release（固件、软件包与 SDK/ImageBuilder/工具链归档），并把固件、元数据与软件源推送到 `ci-artifact` 分支 |
 
-`timeout-minutes` 是 Actions 的 job 级上限，拆分步骤本身不会重置计时。
-为避免单点超时：一是去掉全量模式下的 `llvm-bpf` 源码编译（约 60–86 分钟）；
-二是把 SDK 的宿主机工具与交叉工具链拆成两个步骤，各自耗时与失败点在日志里一目了然；
-三是 SDK job 留出 180 分钟余量，并移除矩阵 job 内重复的提交解析与日期计算，统一使用
-`prepare` 的输出。镜像与软件包仍必须在同一个 `make world` 里产出（vermagic 约束），
-所以 build job 保持单次编译和 350 分钟上限。
+`timeout-minutes` 是 Actions 的 job 级上限。`build` 已不再拆分 SDK 作业或复用编译缓存，
+一次全量 `make world` 包含工具链、全部软件包、镜像及构建工具归档，因此给出 720 分钟上限；
+`publish` 因需上传、签名较大的全量归档，保留 180 分钟上限。
+
+**为什么必须一次 `make world`**：kmod 包依赖 `kernel (=<版本>~<vermagic>-<发布号>)`，
+vermagic 是内核 `.config` 的 md5。分两次编译会得到不同 vermagic，kmod 便装不进镜像，
+因此镜像、软件包、内核模块与 SDK/ImageBuilder/工具链归档必须在同一次编译中产出。
 
 为什么按 target 矩阵：上游 next/v4.0 的 `zte/zx279133` 与 `zx279131/generic`
 是 OpenWrt Kconfig 里互斥的 TARGET（choice），同一份 `.config` 只能启用其中一个；
 并且两个 target 的内核 `.config` 不同，vermagic 与 kmod 包也不同，必须分别构建、
-分别打包、在 Release 与 `ci-artifact` 分支里按目标区分。`devices` 输入若只落在
-某个 target，矩阵只包含该 target；未知 slug 在 prepare 阶段直接报错。
+分别打包、在 Release 与 `ci-artifact` 分支里按目标区分。工作流不再接收机型子集输入，
+每次矩阵都包含所有仍可构建的 target；暂时停建的机型由 `gen-config.py` 排除。
 
-SDK 缓存的 key 为 `sdk-zwrt-v3-<目标ID>-...`，由 `toolchain/`、`tools/`、`include/`、
-该 target 定义、内核版本与头文件补丁、以及本仓库 `scripts/patches/` 的哈希决定，
-不随每周 ZWRT 提交失效；只有工具链、目标或补丁变化时才重建。build job 在签出源码后
-用同一算法重算 key 来恢复缓存；所有 job 通过 `needs.prepare.outputs.sha` 使用同一个
-ZWRT 提交，避免各 job 解析到不同 commit。矩阵设置 `fail-fast: false`，一个 target
-失败不取消另一个，便于同时看到两边结果；publish 要求 build 矩阵整体成功。
+**每次从零构建**：工作流不使用 `actions/cache`，也不下载任何 SDK 预编译缓存、源码包缓存
+或注入工具链 stamp。`build` job 在检出源码前先执行清理步骤，删除工作区中的 `zwrt`、`out`、
+`dist`、旧发布暂存目录与 `build.log`；随后 [`checkout-zwrt.sh`](../scripts/checkout-zwrt.sh)
+从固定提交重新浅克隆上游，[`prepare-tree.sh`](../scripts/prepare-tree.sh) 重新拉取外部仓库与
+feeds，[`download-sources.sh`](../scripts/download-sources.sh) 在空的 `zwrt/dl` 上重新下载
+源码包，完整 `make world` 重新编译宿主机工具、交叉工具链、全部软件包与全部镜像。
+`publish` job 每次也强制重新编译 usign，不复用 `$RUNNER_TEMP` 中可能遗留的可执行文件。
 
-每个 target 的 artifact 名为 `images-<目标ID>`、`packages-<目标ID>`、
-`log-build-<目标ID>`、`sdk-<目标ID>`。packages artifact 内用
+所有 job 通过 `needs.prepare.outputs.sha` 使用同一个 ZWRT 提交，避免各 job 解析到不同 commit。
+矩阵设置 `fail-fast: false`，一个 target 失败不取消另一个，便于同时看到两边结果；`publish`
+要求 `build` 矩阵整体成功。
+
+每个 target 的 artifact 名为 `images-<目标ID>`（固件、元数据及 SDK/ImageBuilder/工具链
+`.tar.zst` 归档）、`packages-<目标ID>`（软件包与内核模块仓库的压缩包和原始包）、
+`log-build-<目标ID>`。不再有 `sdk-<目标ID>` 缓存 artifact。`packages` artifact 内用
 `<board>/<subtarget>/build-meta.env` 记录各自的内核版本、发布号与 vermagic，
 `publish-branch.sh` 按目标读取后放到 `targets/<board>/<subtarget>/kmods/<三段名>/`。
 
-发布步骤合并在一个 job 里：两件事都要下载同一批 artifact、读同一批
-`build-meta.env`，拆开等于把相同的准备重复一遍，摘要也会各写一半。
-
-源码包（`zwrt/dl`）**不写入 Actions 缓存**：完整构建后它接近 10 GiB，压缩与保存成本高，
-还会挤占 SDK 工具链的缓存配额。构建 job 仅用 `actions/cache/restore` 尝试恢复已有或
-手工放入的精简缓存，通常是快速 miss，不会保存新缓存。
+发布步骤合并在一个 job 里：两件事都要下载同一批 artifact、读同一批 `build-meta.env`，
+拆开等于把相同的准备重复一遍，摘要也会各写一半。
 
 ---
 
@@ -118,11 +130,12 @@ ZWRT 提交，避免各 job 解析到不同 commit。矩阵设置 `fail-fast: fa
 | 码 | 含义 | 工作流行为 |
 | :---: | :--- | :--- |
 | 0 | 完全成功 | 继续发布 |
-| 1 | 关键产物缺失（无镜像或无内核包） | 该 target 构建失败 |
-| 2 | 部分包失败，但镜像与内核已产出 | 继续发布，标记 warning |
+| 1 | 关键产物缺失（无固件镜像、内核包、SDK、ImageBuilder 或独立工具链归档之一） | 该 target 构建失败，不进入发布 |
+| 2 | 部分可选软件包失败，但镜像、内核与全部构建工具归档已产出 | 继续发布，标记 warning |
 
 区分 1 与 2 是有意的：feeds 里相当一批包在较新工具链上本就编不过，与 ZTE 光猫无关；
-但内核或镜像缺失意味着产物不可用，必须让工作流红掉，而不是靠 warning 静默过去。
+但内核、镜像或任一构建工具归档缺失意味着本次全量构建不完整，必须让工作流红掉，
+而不是靠 warning 静默过去。
 
 ---
 
@@ -143,25 +156,25 @@ ZWRT 提交，避免各 job 解析到不同 commit。矩阵设置 `fail-fast: fa
 │   ├── aurora-default-theme.sh           # 把 Aurora 设为默认 LuCI 主题
 │   ├── apply-patches.sh                  # 应用 scripts/patches/ 下的上游修正补丁
 │   ├── patches/                          # luci 与 fwupdate 的上游修正补丁
-│   ├── gen-config.py                     # 扫描机型、生成 .config、清理孤立子选项
-│   ├── validate-config.sh                # 校验配置并执行 defconfig
+│   ├── gen-config.py                     # 扫描机型、生成固定的全量 .config、清理孤立子选项
+│   ├── validate-config.sh                # 校验配置（含全量开关）并执行 defconfig
 │   ├── download-tool.sh                  # 下载工具：GitHub 文件走 gh-proxy.com，其余按原地址
 │   ├── download-sources.sh               # 预下载源码包（失败时列出清单，可经镜像重试）
-│   ├── build.sh                          # make world
+│   ├── build.sh                          # 一次 make world，并校验镜像/内核/SDK/ImageBuilder/工具链齐全
 │   ├── diagnose-kernel.sh                # 编译失败时单线程重跑内核以定位真实错误
-│   ├── collect-images.sh                 # 收集固件镜像
+│   ├── collect-images.sh                 # 收集固件镜像、元数据与 SDK/ImageBuilder/工具链归档
 │   ├── pack-packages.sh                  # 打包软件包与内核模块仓库
-│   ├── compose-release.sh                # 展平产物、生成校验和与说明
+│   ├── compose-release.sh                # 展平产物、生成校验和与说明（覆盖 *.tar.zst 归档）
 │   ├── build-usign-host.sh               # 编译锁定提交的 usign，供宿主机签名/验签
 │   ├── sign-release.sh                   # 用 Ed25519 私钥签名发布校验清单
 │   ├── verify-release.sh                 # 验证发布签名、清单覆盖范围与 SHA-256
 │   ├── install-firmware-signing-key.sh   # 把固定公钥铺进 fwupdate 包供镜像内嵌
 │   ├── publish-release.sh                # 通过 Gitea API 创建或替换 Release
-│   ├── publish-branch.sh                 # 推送产物到 ci-artifact 分支
+│   ├── publish-branch.sh                 # 推送固件与软件源到 ci-artifact 分支
 │   └── prune-branches.sh                 # 通过 Gitea API 清理历史 ci-artifact 分支
 ├── keys/
 │   └── firmware-signing.pub              # 固件发布验签公钥（仅公钥，私钥不入库）
-├── tests/                                # 离线回归：发布签名、多目标产物、IPTV 隔离、全量包冲突、工作流摘要、宿主 LLVM 登记、停建机型
+├── tests/                                # 离线回归：全量配置、发布签名、多目标产物、IPTV 隔离、工作流摘要、宿主 LLVM 登记、停建机型
 ├── docs/                                 # 使用、开发与维护文档，导航见 README.md
 ├── .gitattributes                        # 锁定 LF 换行
 ├── LICENSE

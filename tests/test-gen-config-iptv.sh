@@ -29,7 +29,6 @@ run_gen() {
   local target="$1" devices="$2" extras="$3" name="$4"
   GITHUB_ENV="$WORK/github-env-$name" ZWRT_TARGET="$target" \
   DEVICES_INPUT="$devices" EXTRA_PACKAGES="$extras" \
-  BUILD_ALL_PACKAGES=0 BUILD_ALL_KMODS=0 \
   ZWRT_SHA_SHORT=abcdef012345 BUILD_DATE=20261222 \
     python3 "$REPO_DIR/scripts/gen-config.py" "$ROOT" > "$WORK/$name.log"
   cp "$ROOT/.config" "$WORK/$name.config"

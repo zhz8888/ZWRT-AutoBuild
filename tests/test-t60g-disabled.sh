@@ -28,8 +28,7 @@ EOF
 run_gen() {
   local target="$1" devices="$2" name="$3"
   GITHUB_ENV="$WORK/github-env-$name" ZWRT_TARGET="$target" DEVICES_INPUT="$devices" \
-  EXTRA_PACKAGES="" BUILD_ALL_PACKAGES=0 BUILD_ALL_KMODS=0 \
-  ZWRT_SHA_SHORT=abcdef012345 BUILD_DATE=20261223 \
+  EXTRA_PACKAGES="" ZWRT_SHA_SHORT=abcdef012345 BUILD_DATE=20261223 \
     python3 "$GEN" "$ROOT" > "$WORK/$name.log" 2> "$WORK/$name.err"
   cp "$ROOT/.config" "$WORK/$name.config"
 }
@@ -55,7 +54,7 @@ if DEVICES_INPUT="$PAUSED" python3 "$GEN" --matrix "$ROOT" > "$WORK/matrix-pause
   echo "FAIL: 手动点名停建机型时 --matrix 不应成功" >&2; exit 1
 fi
 if GITHUB_ENV="$WORK/github-env-paused" ZWRT_TARGET="zx279131/generic" DEVICES_INPUT="$PAUSED" \
-  EXTRA_PACKAGES="" BUILD_ALL_PACKAGES=0 BUILD_ALL_KMODS=0 ZWRT_SHA_SHORT=abcdef012345 BUILD_DATE=20261223 \
+  EXTRA_PACKAGES="" ZWRT_SHA_SHORT=abcdef012345 BUILD_DATE=20261223 \
   python3 "$GEN" "$ROOT" > "$WORK/gen-paused.out" 2> "$WORK/gen-paused.err"; then
   echo "FAIL: 手动点名停建机型时配置生成不应成功" >&2; exit 1
 fi

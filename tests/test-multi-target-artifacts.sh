@@ -19,6 +19,9 @@ make_target() {
   printf 'version-%s\n' "$tag" > "$img/version.buildinfo"
   printf 'firmware-%s\n' "$tag" > "$img/zwrt-v4.0-20261221-44bd614-$id-test-squashfs-sysupgrade.bin"
   printf 'initramfs-%s\n' "$tag" > "$img/zwrt-v4.0-20261221-44bd614-$id-test-initramfs.itb"
+  printf 'sdk-%s\n' "$tag" > "$img/zwrt-sdk-$id-20261221.tar.zst"
+  printf 'imagebuilder-%s\n' "$tag" > "$img/zwrt-imagebuilder-$id-Linux-x86_64.tar.zst"
+  printf 'toolchain-%s\n' "$tag" > "$img/zwrt-toolchain-$id-Linux-x86_64.tar.zst"
   printf '{"profiles":{}}\n' > "$img/zwrt-v4.0-20261221-44bd614-$id.manifest"
   printf 'apk-%s\n' "$tag" > "$pkg/packages/base-files-test.apk"
   printf 'kmod-%s\n' "$tag" > "$pkg/kmods/$kver-1-$verm/kmod-test.apk"
@@ -47,11 +50,31 @@ make_target zx279131 generic zx279131-generic 7.3.9 bbb222 secondary
 printf 'PUBLIC KEY shared\n' > "$ASSETS/packages/zte/zx279133/public-key.pem"
 printf 'PUBLIC KEY shared\n' > "$ASSETS/packages/zx279131/generic/public-key.pem"
 
+echo "== collect-images 收集固件、元数据与构建工具归档 =="
+COLLECT_SRC="$WORK/collect-src"
+CBIN="$COLLECT_SRC/bin/targets/zte/zx279133"
+mkdir -p "$CBIN/packages"
+printf 'fw\n' > "$CBIN/zwrt-v4.0-20261221-abcdef1-test-squashfs-sysupgrade.bin"
+printf 'meta\n' > "$CBIN/profiles.json"
+printf 'sdk\n' > "$CBIN/zwrt-sdk-zte-zx279133_gcc-test.tar.zst"
+printf 'ib\n' > "$CBIN/zwrt-imagebuilder-zte-zx279133.test.tar.zst"
+printf 'tc\n' > "$CBIN/zwrt-toolchain-zte-zx279133_gcc-test.tar.zst"
+printf 'ignored\n' > "$CBIN/not-an-artifact.txt"
+ZWRT_TARGET=zte/zx279133 bash "$REPO_DIR/scripts/collect-images.sh" "$COLLECT_SRC" "$WORK/collect-out" >/dev/null
+for f in zwrt-v4.0-20261221-abcdef1-test-squashfs-sysupgrade.bin profiles.json \
+         zwrt-sdk-zte-zx279133_gcc-test.tar.zst zwrt-imagebuilder-zte-zx279133.test.tar.zst zwrt-toolchain-zte-zx279133_gcc-test.tar.zst; do
+  [ -s "$WORK/collect-out/$f" ] || { echo "FAIL: collect-images 缺少 $f" >&2; exit 1; }
+done
+[ ! -e "$WORK/collect-out/not-an-artifact.txt" ] || { echo "FAIL: collect-images 不应收集无关文件" >&2; exit 1; }
+echo "ok - collect-images 同时收集固件、元数据与 SDK/ImageBuilder/工具链归档"
+
 echo "== compose-release 多目标展平 =="
 cp -a "$ASSETS" "$WORK/release"
 bash "$REPO_DIR/scripts/compose-release.sh" "$WORK/release" CI_TEST "CI TEST" >/dev/null
 for f in profiles.json profiles-zx279131-generic.json config.buildinfo zx279131-generic-config.buildinfo \
          feeds.buildinfo zx279131-generic-feeds.buildinfo version.buildinfo zx279131-generic-version.buildinfo \
+         zwrt-sdk-zte-zx279133-20261221.tar.zst zwrt-imagebuilder-zte-zx279133-Linux-x86_64.tar.zst zwrt-toolchain-zte-zx279133-Linux-x86_64.tar.zst \
+         zwrt-sdk-zx279131-generic-20261221.tar.zst zwrt-imagebuilder-zx279131-generic-Linux-x86_64.tar.zst zwrt-toolchain-zx279131-generic-Linux-x86_64.tar.zst \
          public-key.pem sha256sums.txt README.md; do
   [ -f "$WORK/release/$f" ] || { echo "FAIL: 缺少 $f" >&2; exit 1; }
 done
@@ -61,6 +84,13 @@ grep -q '"tag":"secondary"' "$WORK/release/profiles-zx279131-generic.json"
 [ "$(cat "$WORK/release/zx279131-generic-config.buildinfo")" = "config-secondary" ]
 grep -q '  \./profiles.json$' "$WORK/release/sha256sums.txt"
 grep -q '  \./profiles-zx279131-generic.json$' "$WORK/release/sha256sums.txt"
+for f in zwrt-sdk-zte-zx279133-20261221.tar.zst zwrt-imagebuilder-zte-zx279133-Linux-x86_64.tar.zst \
+         zwrt-toolchain-zte-zx279133-Linux-x86_64.tar.zst zwrt-sdk-zx279131-generic-20261221.tar.zst \
+         zwrt-imagebuilder-zx279131-generic-Linux-x86_64.tar.zst zwrt-toolchain-zx279131-generic-Linux-x86_64.tar.zst; do
+  grep -Fq "  ./$f" "$WORK/release/sha256sums.txt" || { echo "FAIL: 发布校验和缺少 $f" >&2; exit 1; }
+done
+[ "$(cat "$WORK/release/zwrt-sdk-zte-zx279133-20261221.tar.zst")" = sdk-primary ] || { echo 'FAIL: 主目标 SDK 归档内容错误' >&2; exit 1; }
+[ "$(cat "$WORK/release/zwrt-imagebuilder-zx279131-generic-Linux-x86_64.tar.zst")" = imagebuilder-secondary ] || { echo 'FAIL: 次目标 ImageBuilder 归档内容错误' >&2; exit 1; }
 if grep -q '  \.\./' "$WORK/release/sha256sums.txt"; then echo "FAIL: 校验和不应包含上级目录路径" >&2; exit 1; fi
 ( cd "$WORK/release" && sha256sum -c sha256sums.txt >/dev/null )
 if [ -n "$(find "$WORK/release" -mindepth 1 -type d)" ]; then echo "FAIL: 目录未清理" >&2; exit 1; fi
@@ -91,6 +121,7 @@ for f in \
   grep -qx "$f" <<< "$TREE" || { echo "FAIL: 分支缺少 $f" >&2; echo "$TREE" >&2; exit 1; }
 done
 if grep -q 'zwrt-packages-.*\.tar\.gz' <<< "$TREE"; then echo "FAIL: 压缩包不应进 ci-artifact 分支" >&2; exit 1; fi
+if grep -q '\.tar\.zst$' <<< "$TREE"; then echo "FAIL: SDK/ImageBuilder/工具链归档不应进 ci-artifact 分支" >&2; exit 1; fi
 [ "$(git -C "$BARE" show "$BRANCH:targets/zte/zx279133/kmods/7.3.9-1-aaa111/kmod-test.apk")" = "kmod-primary" ]
 [ "$(git -C "$BARE" show "$BRANCH:targets/zx279131/generic/kmods/7.3.9-1-bbb222/kmod-test.apk")" = "kmod-secondary" ]
 grep -q 'zx279131/generic' <<< "$(git -C "$BARE" show "$BRANCH:BUILD-INFO.md")"

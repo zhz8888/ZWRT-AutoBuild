@@ -44,7 +44,7 @@ start_server() {
 export TMPDIR="$WORK/tmp"
 mkdir -p "$TMPDIR"
 
-echo "== 1. 工作流使用 Gitea Actions ubuntu-24.04 标签与 Gitea 发布目标 =="
+echo "== 1. 工作流使用 Gitea Actions ubuntu-24.04、单一全量构建且无跨次缓存 =="
 python3 - "$REPO_DIR" <<'PY'
 from pathlib import Path
 import re
@@ -55,13 +55,14 @@ old = repo / ".github/workflows/zwrt-autobuild.yml"
 assert not old.exists(), "旧的 GitHub 工作流不应继续存在"
 text = (repo / ".gitea/workflows/zwrt-autobuild.yml").read_text(encoding="utf-8")
 runs_on = re.findall(r"(?m)^    runs-on: (.+)$", text)
-assert runs_on == ["ubuntu-24.04"] * 4, runs_on
+assert runs_on == ["ubuntu-24.04"] * 3, runs_on
+jobs = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", text.split("\njobs:\n", 1)[1])
+assert jobs == ["prepare", "build", "publish"], jobs
 assert "secrets.GITHUB_TOKEN" not in text and "GH_TOKEN" not in text
 assert "secrets.GITEA_TOKEN" in text
-assert text.count("uses: actions/download-artifact@v8") == 3
+assert text.count("uses: actions/download-artifact@v8") == 2
 assert "https://gitea.com/" not in text
-assert text.count("DOWNLOAD_TOOL_CUSTOM: ${{ github.workspace }}/repo/scripts/download-tool.sh") == 2
-assert text.count('CONFIG_DOWNLOAD_TOOL_CUSTOM="$DOWNLOAD_TOOL_CUSTOM"') == 2
+assert text.count("DOWNLOAD_TOOL_CUSTOM: ${{ github.workspace }}/repo/scripts/download-tool.sh") == 1
 assert "DOWNLOAD_MIRROR: https://sources-cdn.immortalwrt.org" in text
 assert "RAW_GITHUB_PROXY: https://gh-proxy.com/" in text and "gh-proxy.org" not in text
 # GNU tar 的 configure 默认拒绝 root 用户。
@@ -69,16 +70,37 @@ assert 'FORCE_UNSAFE_CONFIGURE: "1"' in text
 for mirror in ("GOPROXY: https://goproxy.cn,direct", "NPM_CONFIG_REGISTRY: https://registry.npmmirror.com",
                "PIP_INDEX_URL: https://mirrors.ustc.edu.cn/pypi/simple"):
     assert mirror in text, mirror
-# 自建仓库的检出保留 actions/checkout；上游两处扫描/构建均由脚本直接获取。
-assert text.count("actions/checkout@v7") == 4
-assert text.count("scripts/checkout-zwrt.sh") == 3
+# 自建仓库的检出保留 actions/checkout；上游扫描与全量构建由脚本直接获取。
+assert text.count("actions/checkout@v7") == 3
+assert text.count("scripts/checkout-zwrt.sh") == 2
 assert "github.com/fxfall/ZWRT" not in "\n".join(l for l in text.splitlines() if "runs-on" in l)
 assert "free-disk.sh" not in "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-# 四个作业检出本仓库后都要自行启用 gh-proxy.com。
-assert text.count("- name: 配置 GitHub 加速源与 Cargo 国内镜像") == 4
-assert text.count("bash repo/scripts/configure-github-proxy.sh") == 4
-assert text.count("bash repo/scripts/configure-cargo-mirror.sh") == 4
-print("ok - 四个作业统一使用 ubuntu-24.04，GitHub 加速由作业自行配置")
+# 三个作业检出本仓库后都要自行启用 gh-proxy.com。
+assert text.count("- name: 配置 GitHub 加速源与 Cargo 国内镜像") == 3
+assert text.count("bash repo/scripts/configure-github-proxy.sh") == 3
+assert text.count("bash repo/scripts/configure-cargo-mirror.sh") == 3
+
+# 取消独立的 SDK 作业与全部跨次缓存步骤，只保留一次从零全量构建。
+assert "build-sdk" not in text
+assert "actions/cache" not in text
+for forbidden in ("sdk-key", "sdk-staging", "sdk-artifact", "cache-hit", "actions/download-artifact@v8"):
+    if forbidden == "actions/download-artifact@v8":
+        continue
+    assert forbidden not in text, forbidden
+build = text.split("\n  build:\n", 1)[1].split("\n  publish:\n", 1)[0]
+assert "uses: actions/download-artifact" not in build
+assert "python3 repo/scripts/gen-config.py zwrt" in build
+assert "bash repo/scripts/build.sh zwrt build.log" in build
+assert "- name: 收集固件镜像与构建工具归档" in build
+assert "tools/compile" not in build and "toolchain/compile" not in build
+assert "rm -rf zwrt out dist " in build
+assert build.index("清理上次构建残留") < build.index("检出本仓库") < build.index("checkout-zwrt.sh zwrt")
+for removed in ("BUILD_ALL_PACKAGES", "BUILD_ALL_KMODS", "inputs.build_packages", "inputs.build_all_kmods", "inputs.devices"):
+    assert removed not in text, removed
+dispatch = text.split("  workflow_dispatch:\n", 1)[1].split("\npermissions:", 1)[0]
+inputs = re.findall(r"(?m)^      ([a-z_]+):$", dispatch)
+assert inputs == ["ref", "release_tag"], inputs
+print("ok - 三个作业统一使用 ubuntu-24.04；无 build-sdk 与缓存，输入只剩 ref/release_tag，构建前清理残留")
 PY
 
 echo "== 2. 上游源码脚本按固定提交浅克隆，可重复覆盖目标目录 =="
@@ -140,31 +162,62 @@ CURL_ARGS_OUT="$WORK/curl-direct.args" PATH="$FAKE_CURL_BIN:$PATH" RAW_GITHUB_PR
 [ "$(tail -1 "$WORK/curl-direct.args")" = "https://sources-cdn.immortalwrt.org/example.tar.gz" ] || fail "非 GitHub URL 不应被改写"
 echo "ok - GitHub Release/raw 文件经镜像，其他源保持直连"
 
-echo "== 2c. build.sh 与 download-sources.sh 把镜像工具作为 make 命令行变量传入 =="
+echo "== 2c. build.sh 校验全量产物并以命令行变量传入镜像工具，download-sources.sh 同理 =="
 FAKE_MAKE_BIN="$WORK/fakemake"
 mkdir -p "$FAKE_MAKE_BIN"
 cat > "$FAKE_MAKE_BIN/make" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$@" > "$MAKE_ARGS_OUT"
-exit 0
+exit "${FAKE_MAKE_EXIT:-0}"
 EOF
 chmod +x "$FAKE_MAKE_BIN/make"
 FAKE_ROOT="$WORK/fake-zwrt"
-mkdir -p "$FAKE_ROOT/bin/targets/zte/zx279133/packages"
-printf 'kernel\n' > "$FAKE_ROOT/bin/targets/zte/zx279133/packages/kernel-7.3.9.apk"
-printf 'image\n' > "$FAKE_ROOT/bin/targets/zte/zx279133/test-squashfs-sysupgrade.bin"
+FAKE_BIN="$FAKE_ROOT/bin/targets/zte/zx279133"
+mkdir -p "$FAKE_BIN/packages"
+printf 'kernel\n' > "$FAKE_BIN/packages/kernel-7.3.9.apk"
+printf 'image\n' > "$FAKE_BIN/test-squashfs-sysupgrade.bin"
+printf 'sdk\n' > "$FAKE_BIN/zwrt-sdk-zte-zx279133_gcc-test.tar.zst"
+printf 'imagebuilder\n' > "$FAKE_BIN/zwrt-imagebuilder-zte-zx279133.test.tar.zst"
+printf 'toolchain\n' > "$FAKE_BIN/zwrt-toolchain-zte-zx279133_gcc-test.tar.zst"
 MAKE_ARGS_OUT="$WORK/make-world.args" PATH="$FAKE_MAKE_BIN:$PATH" \
   ZWRT_TARGET=zte/zx279133 DOWNLOAD_TOOL_CUSTOM=/opt/zwrt/download-tool.sh GITHUB_OUTPUT="$WORK/build-output" \
   bash "$REPO_DIR/scripts/build.sh" "$FAKE_ROOT" "$WORK/build.log" > "$WORK/build.out"
 grep -Fxq 'CONFIG_DOWNLOAD_TOOL_CUSTOM=/opt/zwrt/download-tool.sh' "$WORK/make-world.args" || fail "make world 未收到镜像工具变量"
 grep -Fxq 'world' "$WORK/make-world.args" || fail "build.sh 未调用 make world"
 grep -Fxq 'rc=0' "$WORK/build-output" || fail "build.sh 成功退出码未写入输出"
+for kind in sdk imagebuilder toolchain; do
+  CASE_ROOT="$WORK/fake-zwrt-no-$kind"
+  cp -a "$FAKE_ROOT" "$CASE_ROOT"
+  case "$kind" in
+    sdk) rm "$CASE_ROOT/bin/targets/zte/zx279133/"zwrt-sdk-*.tar.zst ;;
+    imagebuilder) rm "$CASE_ROOT/bin/targets/zte/zx279133/"zwrt-imagebuilder-*.tar.zst ;;
+    toolchain) rm "$CASE_ROOT/bin/targets/zte/zx279133/"zwrt-toolchain-*.tar.zst ;;
+  esac
+  set +e
+  MAKE_ARGS_OUT="$WORK/make-world-no-$kind.args" PATH="$FAKE_MAKE_BIN:$PATH" \
+    ZWRT_TARGET=zte/zx279133 GITHUB_OUTPUT="$WORK/build-output-no-$kind" \
+    bash "$REPO_DIR/scripts/build.sh" "$CASE_ROOT" "$WORK/build-no-$kind.log" > "$WORK/build-no-$kind.out" 2>&1
+  rc=$?
+  set -e
+  [ "$rc" -ne 0 ] || fail "缺少 $kind 归档时构建应失败"
+  grep -Fxq 'rc=1' "$WORK/build-output-no-$kind" || fail "缺少 $kind 归档时应写入 rc=1"
+done
+# make world 返回非零但关键产物齐全：部分可选软件包失败，rc=2 且脚本成功退出。
+set +e
+MAKE_ARGS_OUT="$WORK/make-world-partial.args" FAKE_MAKE_EXIT=2 PATH="$FAKE_MAKE_BIN:$PATH" \
+  ZWRT_TARGET=zte/zx279133 GITHUB_OUTPUT="$WORK/build-output-partial" \
+  bash "$REPO_DIR/scripts/build.sh" "$FAKE_ROOT" "$WORK/build-partial.log" > "$WORK/build-partial.out" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 0 ] || fail "关键产物齐全时部分可选包失败应返回 0"
+grep -Fxq 'rc=2' "$WORK/build-output-partial" || fail "部分可选包失败应写入 rc=2"
+grep -q '部分可选软件包编译失败' "$WORK/build-partial.out" || fail "缺少部分软件包失败告警"
 MAKE_ARGS_OUT="$WORK/make-download.args" PATH="$FAKE_MAKE_BIN:$PATH" \
   DOWNLOAD_TOOL_CUSTOM=/opt/zwrt/download-tool.sh \
   bash "$REPO_DIR/scripts/download-sources.sh" "$FAKE_ROOT" > "$WORK/download-sources.out"
 grep -Fxq 'CONFIG_DOWNLOAD_TOOL_CUSTOM=/opt/zwrt/download-tool.sh' "$WORK/make-download.args" || fail "make download 未收到镜像工具变量"
 grep -Fxq 'download' "$WORK/make-download.args" || fail "download-sources.sh 未调用 make download"
-echo "ok - make world 与 make download 均以命令行变量覆盖 .config 的空值"
+echo "ok - build.sh 要求镜像/内核/SDK/ImageBuilder/工具链齐全，部分可选包失败记 rc=2；make 命令行变量正确"
 
 echo "== 2d. Ubuntu apt 源切换到中科大镜像，兼容 deb822 与传统格式且可重复执行 =="
 APT_ROOT="$WORK/apt-root"

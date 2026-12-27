@@ -3,10 +3,10 @@
 本项目使用两套相互独立的密钥体系：
 
 - **软件包索引签名**：EC P-256，保护 apk 软件包仓库索引，由 `APK_SIGN_KEY` 管理。
-- **固件发布签名**：Ed25519，保护固件镜像、软件包压缩包、更新元数据与发布校验清单，
+- **固件发布签名**：Ed25519，保护固件镜像、软件包压缩包、SDK/ImageBuilder/工具链归档、更新元数据与发布校验清单，
   由 `FIRMWARE_SIGN_KEY` 管理。
 
-apk 索引签名只保护软件包安装；固件镜像、软件包压缩包与更新元数据由独立的固件发布
+apk 索引签名只保护软件包安装；固件镜像、软件包压缩包、SDK/ImageBuilder/工具链归档与更新元数据由独立的固件发布
 密钥保护，两把密钥不得混用。私钥均不得提交到仓库。
 
 ---
@@ -37,8 +37,8 @@ apk 软件包索引默认使用 `CONFIG_SIGNED_PACKAGES=y` 签名。CI 不再使
   **`FIRMWARE_SIGN_KEY`** 读取；本地开发时可放在被 `.gitignore` 忽略的
   `.keys/firmware-signing.key`。
 - [`scripts/compose-release.sh`](../scripts/compose-release.sh) 生成 `sha256sums.txt`，
-  覆盖全部固件、软件包压缩包、`public-key.pem`、各目标的 `profiles*.json`、`*.manifest`
-  与 `*.buildinfo`。[`scripts/sign-release.sh`](../scripts/sign-release.sh) 用私钥生成
+  覆盖全部固件、软件包压缩包、SDK/ImageBuilder/工具链归档（`*.tar.zst`）、`public-key.pem`、
+  各目标的 `profiles*.json`、`*.manifest` 与 `*.buildinfo`。[`scripts/sign-release.sh`](../scripts/sign-release.sh) 用私钥生成
   `sha256sums.txt.sig`；密钥缺失、与仓库公钥不配对或签名自检失败时 `publish` job
   直接失败，不会发布未签名清单。
 - 构建阶段由 [`scripts/install-firmware-signing-key.sh`](../scripts/install-firmware-signing-key.sh)

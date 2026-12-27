@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 收集编译产出的固件镜像与元数据，放入指定的输出目录。
+# 收集编译产出的固件镜像、元数据，以及 SDK、ImageBuilder、独立工具链归档。
 #
 # 用法: collect-images.sh <ZWRT 源码目录> <输出目录>
 # 环境变量 ZWRT_TARGET 指定要收集的 target（默认 zte/zx279133）。
@@ -38,7 +38,8 @@ mkdir -p "$OUT"
 if [ -d "$BIN" ]; then
   find "$BIN" -maxdepth 1 -type f \
     \( -name '*.bin' -o -name '*.itb' -o -name '*.tar' -o -name '*.manifest' \
-       -o -name 'profiles.json' -o -name 'sha256sums' -o -name '*.buildinfo' \) \
+       -o -name '*.tar.zst' -o -name 'profiles.json' -o -name 'sha256sums' \
+       -o -name '*.buildinfo' \) \
     -exec cp -v {} "$OUT/" \;
 fi
 
@@ -50,9 +51,13 @@ ls -lh "$OUT" || true
 # 依然可能存在，若把它们算进去，空产物会被误判为成功。
 images=$(find "$OUT" -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | wc -l)
 echo "其中固件镜像: $images 个"
+for pair in 'zwrt-sdk-*.tar.zst:SDK' 'zwrt-imagebuilder-*.tar.zst:ImageBuilder' 'zwrt-toolchain-*.tar.zst:独立工具链'; do
+  pattern="${pair%%:*}"
+  label="${pair#*:}"
+  echo "${label}归档: $(find "$OUT" -maxdepth 1 -type f -name "$pattern" | wc -l) 个"
+done
 
 if [ "$images" -eq 0 ]; then
   echo "::error::没有产出任何固件镜像（内核或镜像构建失败，详见 make world 日志）"
   exit 1
 fi
-

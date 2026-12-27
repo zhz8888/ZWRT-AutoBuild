@@ -1,11 +1,12 @@
 # 软件包选择与镜像定制
 
-流水线默认**只编镜像实际需要的**软件包与内核模块，不追求全量的 feeds 仓库。
-两个 target 的 `.config` 不能合并（OpenWrt 的 TARGET 是 Kconfig 单选），包的选择、
+流水线每次构建都**全量编译** feeds 中全部可选用户态软件包与内核模块，并同时编出全部机型镜像、
+SDK、ImageBuilder 与独立交叉工具链；但镜像内实际安装哪些包仍按机型精确控制。
+两个 target 的 `.config` 不能合并（OpenWrt 的 TARGET 是 Kconfig 单选），全量编译开关、镜像内容、
 默认主题与孤立子选项清理均由 [`scripts/gen-config.py`](../scripts/gen-config.py) 和
 [`scripts/validate-config.sh`](../scripts/validate-config.sh) 落实到每个 target。
 
-本文是镜像内容与包范围的参考；CI 的临时开关见 [CI 流水线](CI-PIPELINE.md)，
+本文是镜像内容与包范围的参考；CI 的全量构建范围见 [CI 流水线](CI-PIPELINE.md)，
 本地运行步骤见 [本地构建指南](LOCAL-BUILD.md)，上游补丁见
 [上游修正补丁](UPSTREAM-PATCHES.md)。
 
@@ -13,27 +14,31 @@
 
 ## 一、编译范围
 
-三层控制，逐层收窄：
+每次构建固定全量编译，同时保持镜像按机型定制：
 
-| 层级 | 决定因素 | 默认 |
-| :--- | :--- | :--- |
-| 机型 | `devices` 输入，留空为全部 32 款（两个 target 分别构建） | 全部 |
-| 用户态包 | 各机型 `DEVICE_PACKAGES`、`EXTRA_PACKAGES` 及按机型追加的 IPTV/USB 等包及其依赖 | 仅所需 |
-| 内核模块 | 上述包的 kmod 依赖 | 仅所需 |
+| 范围 | 行为 |
+| :--- | :--- |
+| 机型镜像 | 构建全部可构建机型（两个 target 分别构建；`ruijie_t60g` 因空间不足暂时停建），不再提供机型子集开关 |
+| 用户态软件包 | 全量：`CONFIG_ALL=y` 与 `CONFIG_ALL_NONSHARED=y`，编出 feeds 中全部可选包，不只镜像所需 |
+| 内核模块 | 全量：`CONFIG_ALL_KMODS=y`，编出全部可选内核模块 |
+| 构建工具 | `CONFIG_SDK=y`、`CONFIG_IB=y`、`CONFIG_MAKE_TOOLCHAIN=y`，`make world` 同时打包 SDK、ImageBuilder 与独立交叉工具链归档 |
 
-需要在某次 CI 构建中额外产出全量用户态包或全量内核模块时，分别开启
-`build_packages`、`build_all_kmods`；两者默认关闭。全量编会拉入 feeds 里与光猫无关
-的大量软件包和模块，显著拖长构建并可能因工具链、依赖问题失败。即使开启全量用户态包，
-`scripts/gen-config.py` 仍会显式关闭 `miniupnpd-iptables`、`libwebsockets-openssl`
-与 `MOSQUITTO_LWS`：前两者在 `CONFIG_ALL` 下会默认编成 `m`，后者在
-`mosquitto-ssl` 被选中时默认 `y`，会通过 `select` 拉回 `libwebsockets-openssl`。
-`miniupnpd-iptables`、`libwebsockets-openssl` 分别与镜像使用的 `miniupnpd-nftables`、
-`ttyd` 依赖的 `libwebsockets-full` 冲突，`validate-config.sh` 会拦截。
+这些开关由 `scripts/gen-config.py` 固定写入 `.config`，不再接受 `build_packages`、`build_all_kmods`
+等手动开关，也不会读取旧的 `BUILD_ALL_*` 环境变量。全量编会拉入 feeds 里与光猫无关的大量软件包和
+模块，显著拖长构建，并可能因工具链、依赖问题出现部分失败；构建脚本按
+[退出码规则](CI-PIPELINE.md#四构建退出码)处理，只有全部关键产物齐全才允许继续发布。
 
-全量模式选中的 eBPF 相关包（`bridger`、`qosify`、`unetd` 的 VXLAN 支持等）会
-`select NEED_BPF_TOOLCHAIN`。CI 与本地流程都先用 `scripts/setup-host-llvm.sh` 将
-宿主 `clang`/`llvm` 登记为预编译 BPF 工具链，避免在 SDK 阶段从源码编译 `llvm-bpf`
-（实测 60–86 分钟）；`validate-config.sh` 会确认配置没有回落到 `USE_LLVM_BUILD`。
+即使全量编译，镜像实际安装的包仍限制在各机型所需范围内：通用 LuCI 应用见下节，USB 与 IPTV
+套件按机型追加。全量配置下仍显式关闭 `miniupnpd-iptables`、`libwebsockets-openssl` 与
+`MOSQUITTO_LWS`：前两者在 `CONFIG_ALL` 下会默认编成 `m`，后者在 `mosquitto-ssl` 被选中时默认 `y`，
+会通过 `select` 拉回 `libwebsockets-openssl`。`miniupnpd-iptables`、`libwebsockets-openssl`
+分别与镜像使用的 `miniupnpd-nftables`、`ttyd` 依赖的 `libwebsockets-full` 冲突，
+`validate-config.sh` 会拦截。
+
+选中的 eBPF 相关包（`bridger`、`qosify`、`unetd` 的 VXLAN 支持等）会 `select NEED_BPF_TOOLCHAIN`。
+CI 与本地流程都先用 `scripts/setup-host-llvm.sh` 将宿主 `clang`/`llvm` 登记为预编译 BPF 工具链，
+避免在 `tools/compile` 阶段从源码编译 `llvm-bpf`（实测 60–86 分钟）；`validate-config.sh`
+会确认配置没有回落到 `USE_LLVM_BUILD`。
 
 ---
 
@@ -57,9 +62,9 @@
 `luci-app-ttyd` 依赖 `ttyd` 二进制（`LUCI_DEPENDS:=+luci-base +ttyd`），
 因此 `ttyd` 也列入 `GLOBAL_LUCI_APPS`。ttyd 依赖 `libwebsockets-full`，
 它与 `libwebsockets-openssl` 互斥；只有 `mosquitto` 的 `MOSQUITTO_LWS`
-会引入 openssl 变体，而它在 `mosquitto-ssl` 被选中时默认 `y`。默认配置不选
-`mosquitto-ssl`，全量模式由 `gen-config.py` 显式关闭，`validate-config.sh`
-里有对应校验。
+会引入 openssl 变体，而它在 `mosquitto-ssl` 被选中时默认 `y`。全量配置由
+`gen-config.py` 显式关闭 `MOSQUITTO_LWS` 与 `libwebsockets-openssl`，
+`validate-config.sh` 里有对应校验。
 
 ---
 

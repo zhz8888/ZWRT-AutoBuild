@@ -34,9 +34,19 @@ make defconfig
 
 rc=0
 
+# 每次构建都是全量、无裁剪的完整构建：确认 defconfig 之后这些开关仍然开启。
+# 缺任一项都会让镜像、SDK、ImageBuilder、独立工具链或全量软件包被悄悄省略。
+for opt in ALL ALL_NONSHARED ALL_KMODS SDK IB MAKE_TOOLCHAIN; do
+  if ! grep -q "^CONFIG_${opt}=y$" .config; then
+    actual=$(grep "^CONFIG_${opt}=" .config || echo "(未设置)")
+    echo "::error::CONFIG_${opt} 未开启（实际为 ${actual}）；每次构建必须全量编译软件包并产出 SDK、ImageBuilder 与工具链"
+    rc=1
+  fi
+done
+
 # 全量软件包会拉起 BPF 依赖；上游默认会从源码编译一整份 llvm-bpf，
-# 实测 60–86 分钟，足以把 build-sdk 作业推过超时线。必须由
-# scripts/setup-host-llvm.sh 登记宿主机 LLVM，走预编译 BPF 工具链。
+# 实测 60–86 分钟。必须由 scripts/setup-host-llvm.sh 登记宿主机 LLVM，
+# 走预编译 BPF 工具链，避免每次从零构建浪费时间在这份工具链上。
 if grep -q '^CONFIG_USE_LLVM_BUILD=y$' .config; then
   echo "::error::CONFIG_USE_LLVM_BUILD=y 会从源码编译 llvm-bpf；请先运行 scripts/setup-host-llvm.sh 登记宿主机 LLVM"
   rc=1

@@ -3,27 +3,21 @@
 
 用法: gen-config.py <ZWRT 源码目录>
 
-镜像与软件包必须在同一次构建中产出：kmod 包依赖
-kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置的 md5。
-若分开构建且一边开了 CONFIG_ALL_KMODS、另一边没开，两者 vermagic 不同，
-软件包将无法安装到镜像上。因此这里只生成一份统一配置。
+每次构建都按全量范围从零编译：镜像、SDK、独立工具链、ImageBuilder、
+全部可选的内核模块与用户态软件包。镜像与软件包必须在同一次构建中产出：
+kmod 包依赖 kernel (=<版本>~<vermagic>-r<发布号>)，而 vermagic 是内核配置
+的 md5。因此这里始终生成一份统一的全量配置，不提供缩减编译范围的开关。
 
-编译范围按用途分两层，不追求「全量」：
-  - 内核模块：默认只编固件实际需要的（由 DEVICE_PACKAGES 及依赖决定）。
-    上游 next（v4.0）已修复 master 时代内核 7.3 的 FILES/DEPENDS 缺陷；
-    仍可用 BUILD_ALL_KMODS=1 额外编出全量内核模块仓库。
-  - 用户态软件包：只编镜像实际用到的（DEVICE_PACKAGES + EXTRA_PACKAGES
-    及其依赖），不开 CONFIG_ALL。
-    CONFIG_ALL 会把 feeds 里上千个包全部拉进来，其中 rust、net-tools、
-    softethervpn、atm-* 等与 ZTE 光猫无关，还会因工具链版本、缺依赖
-    等原因大批失败，既拖长构建又让日志淹没在噪声里。
+固定的全量开关：
+  - CONFIG_ALL / CONFIG_ALL_NONSHARED：编译 feeds 中全部可选用户态软件包。
+  - CONFIG_ALL_KMODS：编译全部可选内核模块。
+  - CONFIG_SDK / CONFIG_IB / CONFIG_MAKE_TOOLCHAIN：让 make world 的
+    target/install 阶段同时打包 SDK、ImageBuilder 与独立交叉工具链。
 
 环境变量:
   ZWRT_TARGET         本次构建的 target/subtarget（zte/zx279133 或 zx279131/generic）
   EXTRA_PACKAGES      每台设备额外追加的软件包（空格分隔）
-  DEVICES_INPUT       手动指定的机型子集（空格分隔，留空表示全部）
-  BUILD_ALL_PACKAGES  1 表示额外编出全量用户态软件包仓库（CONFIG_ALL）
-  BUILD_ALL_KMODS     1 表示全量编出内核模块（CONFIG_ALL_KMODS）
+  DEVICES_INPUT       可选的本地调试用机型子集（空格分隔，留空表示全部；CI 始终留空）
   ZWRT_SHA_SHORT      本次构建的 ZWRT 提交短哈希（resolve-commit.sh 产出）
   BUILD_DATE          固件版本里的构建日期，格式 YYYYMMDD（北京时间）
   GITHUB_ENV          Actions 环境文件，用于输出 ZWRT_DEVICES
@@ -383,13 +377,6 @@ def main() -> int:
     if target is None:
         return 1
     target_conf = target.replace("/", "_")
-    # 默认不编全量用户态包：与工作流的 build_packages 默认值保持一致。
-    # 只有明确传入 1 / true 才开启，其余（0 / false / 空）一律关闭。
-    all_packages = os.environ.get("BUILD_ALL_PACKAGES", "").strip().lower() in ("1", "true")
-    # 内核模块默认只编固件需要的；全量编由 BUILD_ALL_KMODS 显式开启，
-    # 详见下方 CONFIG_ALL_KMODS 处的注释。
-    all_kmods = os.environ.get("BUILD_ALL_KMODS", "").strip().lower() in ("1", "true")
-
     version = build_version()
     if version is None:
         return 1
@@ -465,37 +452,39 @@ def main() -> int:
         f'CONFIG_VERSION_NUMBER="{version_number}"',
     ]
 
-    # 内核模块默认不全量编出。
+    # 每次构建都全量编译：内核模块、用户态软件包一个不省，镜像、SDK、
+    # ImageBuilder 与独立工具链也都在同一次 make world 中从零产出。
+    # 不读取任何「是否全量」的环境变量，避免定时任务或手动触发退化回裁剪配置。
     #
-    # master 时代内核 7.3 的 FILES/DEPENDS 缺陷曾让 CONFIG_ALL_KMODS 默认
-    # 不可用；上游 next（v4.0）已在 kmod 定义里修了这些路径与依赖，但全量
-    # 编仍会拉入大量与本仓库固件无关的内核模块，拖长构建。因此默认只编
-    # 固件实际需要的 kmod（由 DEVICE_PACKAGES 及依赖决定），需要完整
-    # kmod 仓库时用 BUILD_ALL_KMODS=1 显式开启。
-    if all_kmods:
-        lines.append("CONFIG_ALL_KMODS=y")
-
-    if all_packages:
-        # 额外编出全量用户态软件包仓库。会拉入 feeds 里上千个包，
-        # 其中不少与 ZTE 光猫无关且容易失败，仅在明确需要时开启。
-        # 镜像与软件包共用这一份配置，vermagic 才一致。
-        #
-        # CONFIG_ALL 会把所有普通包默认设为 m，其中两个互斥变体必须显式关掉，
-        # 否则 validate-config.sh 会拦截，且会破坏镜像的 nftables / ttyd 体系：
-        #   * miniupnpd-iptables 与 miniupnpd-nftables 都 PROVIDES:=miniupnpd，
-        #     本仓库只用 firewall4 + miniupnpd-nftables；
-        #   * libwebsockets-openssl 与 ttyd 依赖的 libwebsockets-full 互斥，
-        #     而 mosquitto-ssl 的 MOSQUITTO_LWS（default y）会通过 select
-        #     把 openssl 变体重新拉回来。
-        # 显式 not set 在 Kconfig 里优先于 ALL 的 default m，三项保持 n 后
-        # 全量仓库不包含这些冲突变体。
-        lines += [
-            "CONFIG_ALL=y",
-            "CONFIG_ALL_NONSHARED=y",
-            "# CONFIG_PACKAGE_miniupnpd-iptables is not set",
-            "# CONFIG_PACKAGE_libwebsockets-openssl is not set",
-            "# CONFIG_MOSQUITTO_LWS is not set",
-        ]
+    # CONFIG_ALL 把普通用户态包默认设为 m，CONFIG_ALL_NONSHARED 同时编出
+    # 非共享包，CONFIG_ALL_KMODS 编出全部可选内核模块。其中两个互斥变体
+    # 必须显式关掉，否则 validate-config.sh 会拦截，且会破坏镜像的
+    # nftables / ttyd 体系：
+    #   * miniupnpd-iptables 与 miniupnpd-nftables 都 PROVIDES:=miniupnpd，
+    #     本仓库只用 firewall4 + miniupnpd-nftables；
+    #   * libwebsockets-openssl 与 ttyd 依赖的 libwebsockets-full 互斥，
+    #     而 mosquitto-ssl 的 MOSQUITTO_LWS（default y）会通过 select
+    #     把 openssl 变体重新拉回来。
+    # 显式 not set 在 Kconfig 里优先于 ALL 的 default m，三项保持 n 后
+    # 全量仓库不包含这些冲突变体。
+    #
+    # target/Makefile 的 install 阶段按开关追加打包目标：
+    #   CONFIG_SDK=y               → *-sdk-*.tar.zst
+    #   CONFIG_IB=y                → *-imagebuilder-*.tar.zst
+    #   CONFIG_MAKE_TOOLCHAIN=y    → *-toolchain-*.tar.zst
+    # 不开启时 make world 只会编出运行所需的工具链，不会留下这些归档。
+    # 镜像与软件包共用这一份配置，vermagic 才一致。
+    lines += [
+        "CONFIG_ALL=y",
+        "CONFIG_ALL_NONSHARED=y",
+        "CONFIG_ALL_KMODS=y",
+        "CONFIG_SDK=y",
+        "CONFIG_IB=y",
+        "CONFIG_MAKE_TOOLCHAIN=y",
+        "# CONFIG_PACKAGE_miniupnpd-iptables is not set",
+        "# CONFIG_PACKAGE_libwebsockets-openssl is not set",
+        "# CONFIG_MOSQUITTO_LWS is not set",
+    ]
 
     # 兜底：确保 CRC 模块被编成模块。
     #
@@ -627,9 +616,9 @@ def main() -> int:
     print(f"已选择 {len(devices)} / {len(found)} 个机型（{target}）: {' '.join(devices)}")
     print(f"固件版本: {version_dist} {version_number}"
           f"（固件头 {len(version_dist) + 1 + len(version_number)} 字节）")
-    print("内核模块: %s" % ("全量（CONFIG_ALL_KMODS=y）" if all_kmods
-                           else "仅镜像所需及其依赖"))
-    print(f"用户态软件包: {'全量（CONFIG_ALL=y）' if all_packages else '仅镜像所需及其依赖'}")
+    print("内核模块: 全量（CONFIG_ALL_KMODS=y）")
+    print("用户态软件包: 全量（CONFIG_ALL=y, CONFIG_ALL_NONSHARED=y）")
+    print("构建工具: SDK、ImageBuilder、独立工具链（CONFIG_SDK / CONFIG_IB / CONFIG_MAKE_TOOLCHAIN =y）")
     return 0
 
 

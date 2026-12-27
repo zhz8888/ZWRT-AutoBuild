@@ -62,7 +62,7 @@ for i, line in enumerate(lines):
     assert job not in blocks, f"job {job} 出现了多个摘要步骤"
     blocks[job] = "\n".join(body) + "\n"
 
-assert set(blocks) == {"build-sdk", "build", "publish"}, sorted(blocks)
+assert set(blocks) == {"build", "publish"}, sorted(blocks)
 expr = re.compile(r"\$\{\{.*?\}\}")
 for job, script in blocks.items():
     rendered = expr.sub("github_expression_value", script)
@@ -78,7 +78,7 @@ print("已提取摘要步骤:", ", ".join(sorted(blocks)))
 PY
 
 echo "== 检查所有摘要脚本的 bash 语法 =="
-for script in "$WORK"/summary-build-sdk.sh "$WORK"/summary-build.sh "$WORK"/summary-publish-runtime.sh; do
+for script in "$WORK"/summary-build.sh "$WORK"/summary-publish-runtime.sh; do
   bash -n "$script"
   echo "ok - bash -n $(basename "$script")"
 done
@@ -94,6 +94,10 @@ printf 'KVER=7.3.10\n' > "$RUN/staging/packages/zte/zx279133/build-meta.env"
 printf 'KVER=7.3.10\n' > "$RUN/staging/packages/zx279131/generic/build-meta.env"
 printf 'pkg\n' > "$RUN/staging/packages/zte/zx279133/a.apk"
 printf 'pkg\n' > "$RUN/staging/packages/zx279131/generic/b.apk"
+# SDK、ImageBuilder 与工具链归档只随 Release 发布，不计入 ci-artifact 分支的 images 文件数。
+printf 'sdk\n' > "$RUN/staging/images/zte/zx279133/zwrt-sdk-zte-zx279133-test.tar.zst"
+printf 'ib\n' > "$RUN/staging/images/zx279131/generic/zwrt-imagebuilder-zx279131-generic-test.tar.zst"
+printf 'tc\n' > "$RUN/staging/images/zte/zx279133/zwrt-toolchain-zte-zx279133-test.tar.zst"
 printf '# readme\n' > "$RUN/release-assets/README.md"
 printf 'aaa  firmware-a.bin\nbbb  firmware-b.bin\n' > "$RUN/release-assets/sha256sums.txt"
 printf 'sig\n' > "$RUN/release-assets/sha256sums.txt.sig"
@@ -127,7 +131,7 @@ for name in ("firmware-a.bin", "firmware-b.bin", "sha256sums.txt", "sha256sums.t
 assert "README.md" not in summary, summary
 assert "校验和：`sha256sums.txt`（2 项）" in lines, summary
 assert "固件发布签名：已生成并验证通过（`sha256sums.txt.sig`）" in lines, summary
-# 分支内容按文件计数：images 2 个、packages 4 个。
+# 分支内容按文件计数：images 只算固件与元数据 2 个（不含 3 个 tar.zst 构建工具归档），packages 4 个。
 assert any(l.startswith("images") and l.split()[-2:] == ["2", "个文件"] for l in lines), summary
 assert any(l.startswith("packages") and l.split()[-2:] == ["4", "个文件"] for l in lines), summary
 print("ok - 发布摘要 Markdown 包含标签、分支、提交、构建目标、附件清单、计数与签名状态")

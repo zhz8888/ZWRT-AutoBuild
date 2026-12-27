@@ -5,7 +5,8 @@
 #
 # 输入目录同时支持多个 target（上游 next/v4.0 的 zte/zx279133 与
 # zx279131/generic）：
-#   <产物根目录>/images/<board>/<subtarget>/...        collect-images.sh 的产物
+#   <产物根目录>/images/<board>/<subtarget>/...        collect-images.sh 的产物（仅复制固件与元数据；
+#                                                        SDK/ImageBuilder/工具链的 .tar.zst 只随 Release 发布）
 #   <产物根目录>/packages/<board>/<subtarget>/...       pack-packages.sh 的产物
 #     ├── packages/                                  Target 软件包（非 kmod 的 .apk）+ 索引
 #     ├── kmods/<内核版本>-<发布号>-<vermagic>/       内核模块 + 索引
@@ -69,8 +70,11 @@ for rel in "${TARGETS[@]}"; do
   TARGET_DIR="targets/$rel"
   mkdir -p "$TARGET_DIR/packages" "$TARGET_DIR/kmods/$KMOD_DIR"
 
-  # 固件镜像与元数据直接放在 targets/<目标>/<子目标>/ 下
-  cp -a "$SRC/images/$rel/." "$TARGET_DIR/"
+  # 固件镜像与元数据直接放在 targets/<目标>/<子目标>/ 下。
+  # SDK、ImageBuilder 与独立工具链归档不属于软件源布局且体积大，
+  # 只作为 Gitea Release 附件发布，不写入每个 ci-artifact 分支。
+  find "$SRC/images/$rel" -maxdepth 1 -type f ! -name '*.tar.zst' \
+    -exec cp -a {} "$TARGET_DIR/" \;
   cp -a "$pdir/packages/." "$TARGET_DIR/packages/"
   cp -a "$pdir/kmods/$KMOD_DIR/." "$TARGET_DIR/kmods/$KMOD_DIR/"
 

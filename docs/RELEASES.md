@@ -1,7 +1,7 @@
 # 发布产物与版本
 
-产物有两条发布渠道：Gitea Release（固件 + 压缩包）与 `ci-artifact/<北京时间>`
-分支（固件 + 原始 `.apk`）。
+产物有两条发布渠道：Gitea Release（固件、软件包压缩包与构建工具归档）与
+`ci-artifact/<北京时间>` 分支（固件 + 原始 `.apk`）。
 
 每个 target 单独编译、单独打包；镜像与包数量随上游机型与 feeds 变化，构建摘要与
 `BUILD-INFO.md` 会记录实际数字。上游 next（v4.0）当前扫描到 32 款机型（两个 target），
@@ -27,11 +27,15 @@ Release 发布在 [Gitea 仓库](http://100.113.42.54:3088/zhz8888/ZWRT-AutoBuil
 | `<目标ID>-config.buildinfo` 等 | 其余目标的同名元数据按目标加前缀，避免展平重名 |
 | `zwrt-packages-<目标ID>-aarch64_cortex-a53-<日期>.tar.gz` | 该目标的用户态软件包仓库（含全局 feeds 与该 target 专属包） |
 | `zwrt-kmods-<目标ID>-<内核版本>-aarch64_cortex-a53-<日期>.tar.gz` | 该目标的内核模块仓库 |
+| `zwrt-sdk-<目标ID>_*.tar.zst` | 该目标由本次源码从零构建出的 SDK 归档 |
+| `zwrt-imagebuilder-<目标ID>.*.tar.zst` | 该目标由本次源码从零构建出的 ImageBuilder 归档 |
+| `zwrt-toolchain-<目标ID>_*.tar.zst` | 该目标的独立交叉工具链归档 |
 | `public-key.pem` | apk 软件包索引签名公钥 |
 | `sha256sums.txt` | 上述产物与构建元数据的 SHA-256 清单 |
 | `sha256sums.txt.sig` | 用独立固件发布私钥对清单生成的 Ed25519 分离式签名 |
 
 `<目标ID>` 为 `<board>-<subtarget>`：`zte-zx279133`、`zx279131-generic`。
+SDK、ImageBuilder 与独立工具链归档只随 Gitea Release 发布，不写入 `ci-artifact` 分支。
 压缩包内部结构与 OpenWrt 软件源保持一致（每个 target 的压缩包各自自包含）：
 
 ```text
@@ -45,7 +49,7 @@ zwrt-kmods-<目标ID>-*.tar.gz
     └── kmod-*.apk
 ```
 
-固件镜像、软件包压缩包与更新元数据由固件发布密钥的签名清单保护，宿主机的验签方法见
+固件镜像、软件包压缩包、SDK/ImageBuilder/工具链归档与更新元数据均由固件发布密钥的签名清单保护，宿主机的验签方法见
 [宿主机验签](SIGNING.md#三宿主机验签)。
 
 ---

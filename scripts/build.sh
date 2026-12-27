@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 一次编译产出全部机型镜像与软件包仓库（make world）。
+# 一次从零全量编译产出全部机型镜像、全量软件包/内核模块、SDK、
+# 独立交叉工具链与 ImageBuilder（make world）。
 #
 # 用法: build.sh <ZWRT 源码目录> <日志文件>
 #
@@ -11,13 +12,14 @@
 #
 # 退出码语义（写入 Actions 输出文件 GITHUB_OUTPUT 的 rc）：
 #   0  make world 完全成功
-#   1  关键产物缺失（无固件镜像或内核包），构建视为失败
-#   2  部分软件包失败，但镜像与内核已产出，产物仍可用
+#   1  关键产物缺失（无固件镜像、内核包、SDK、ImageBuilder 或独立工具链归档），构建视为失败
+#   2  部分可选软件包失败，但全部关键产物已产出，产物仍可用
 #
 # 区分后两者是有意的：feeds 里有相当一批包（rust、net-tools、
 # softethervpn 等）在较新的工具链上本就编不过，它们与 ZTE 光猫无关，
-# 不该因此判定整次构建失败；但内核或镜像缺失意味着产物不可用，
-# 必须让工作流红掉，而不是靠 ::warning:: 静默过去。
+# 不该因此判定整次构建失败；但内核、镜像或任何一个构建工具归档缺失
+# 都意味着本次「全量构建」不完整，必须让工作流红掉，而不是靠
+# ::warning:: 静默过去。
 set -uo pipefail
 
 # 在 Actions 之外（本地复现）运行时 GITHUB_OUTPUT 并不存在，
@@ -57,7 +59,10 @@ set -e
 
 echo "make world 结束，退出码 $rc"
 
-# 判定产物是否可用：内核包与固件镜像是硬指标
+# 判定产物是否齐全：内核包、固件镜像、SDK、ImageBuilder 与独立工具链
+# 都是硬指标。CONFIG_SDK / CONFIG_IB / CONFIG_MAKE_TOOLCHAIN 由
+# gen-config.py 固定开启，对应的 tar.zst 由 make world 的 target/install
+# 阶段生成；缺少任何一个都按关键产物缺失处理。
 BIN="$ROOT/bin/targets/$ZWRT_TARGET"
 has_kernel=0
 has_image=0
@@ -66,19 +71,31 @@ if [ -d "$BIN" ] && [ -n "$(find "$BIN" -maxdepth 1 -type f \
   \( -name '*.bin' -o -name '*.itb' -o -name '*.tar' \) -print -quit)" ]; then
   has_image=1
 fi
+has_sdk=0
+has_imagebuilder=0
+has_toolchain=0
+if [ -d "$BIN" ]; then
+  [ -n "$(find "$BIN" -maxdepth 1 -type f -name 'zwrt-sdk-*.tar.zst' -size +0c -print -quit)" ] && has_sdk=1
+  [ -n "$(find "$BIN" -maxdepth 1 -type f -name 'zwrt-imagebuilder-*.tar.zst' -size +0c -print -quit)" ] && has_imagebuilder=1
+  [ -n "$(find "$BIN" -maxdepth 1 -type f -name 'zwrt-toolchain-*.tar.zst' -size +0c -print -quit)" ] && has_toolchain=1
+fi
 
 echo "目标: $ZWRT_TARGET"
 echo "内核包: $([ "$has_kernel" -eq 1 ] && echo 有 || echo 无)"
 echo "固件镜像: $([ "$has_image" -eq 1 ] && echo 有 || echo 无)"
+echo "SDK 归档: $([ "$has_sdk" -eq 1 ] && echo 有 || echo 无)"
+echo "ImageBuilder 归档: $([ "$has_imagebuilder" -eq 1 ] && echo 有 || echo 无)"
+echo "独立工具链归档: $([ "$has_toolchain" -eq 1 ] && echo 有 || echo 无)"
 
-if [ "$has_kernel" -eq 0 ] || [ "$has_image" -eq 0 ]; then
-  echo "::error::关键产物缺失（内核包=$has_kernel 镜像=$has_image），make world 退出码 $rc"
+if [ "$has_kernel" -eq 0 ] || [ "$has_image" -eq 0 ] || [ "$has_sdk" -eq 0 ] \
+   || [ "$has_imagebuilder" -eq 0 ] || [ "$has_toolchain" -eq 0 ]; then
+  echo "::error::关键产物缺失（内核包=$has_kernel 镜像=$has_image SDK=$has_sdk ImageBuilder=$has_imagebuilder 工具链=$has_toolchain），make world 退出码 $rc"
   echo "rc=1" >> "$OUTPUT"
   exit 1
 fi
 
 if [ "$rc" -ne 0 ]; then
-  echo "::warning::make world 退出码为 $rc，部分软件包编译失败；镜像与内核已产出，产物仍可用"
+  echo "::warning::make world 退出码为 $rc，部分可选软件包编译失败；镜像、内核与全部构建工具归档已产出，产物仍可用"
   echo "rc=2" >> "$OUTPUT"
   exit 0
 fi

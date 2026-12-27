@@ -1,5 +1,9 @@
 name: ZWRT 自动构建
 
+# 每次构建都在本地搭建的 Gitea Actions 上从零全量进行，不使用任何跨次缓存：
+# 每个 target 由单个 build job 直接执行完整 make world，产出全部镜像、SDK、
+# ImageBuilder、独立工具链以及全量内核模块与用户态软件包。
+#
 # ---------------------------------------------------------------------------
 # 发布目标为 Gitea Release 与 ci-artifact 分支。
 # 上游 ZWRT 与外部软件包从 GitHub 获取，统一使用 https://gh-proxy.com/ 加速。
@@ -10,18 +14,17 @@ name: ZWRT 自动构建
 #   * aarch64_cortex-a53 架构的全量用户态软件包仓库
 #   * 与本次内核编译匹配的全量内核模块（kmod）仓库
 # 两个 target 的 .config 不能合并（OpenWrt 的 TARGET 是 Kconfig 单选），
-# 因此由 prepare job 的矩阵为每个 target 分别跑 build-sdk / build。
+# 因此由 prepare job 的矩阵为每个 target 分别从零执行一次全量构建。
 #
 # 镜像与软件包在同一次编译中产出，这是必须的：kmod 包把
 #   kernel (=<内核版本>~<vermagic>-r<发布号>)
 # 写进了硬依赖，而 vermagic 是内核 .config 的 md5（见 include/kernel-defaults.mk）。
 # 若拆成两次构建且一边开了 CONFIG_ALL_KMODS、另一边没开，两者 vermagic 不同，
 # 软件包会被 opkg/apk 直接拒装。因此每个 target 只跑一次 make world，同时产出
-# 该 target 的全部产物（各 target 的 kmod/vermagic 不同，分开存放）。
-#
-# 内核模块默认只编固件实际需要的（由 DEVICE_PACKAGES 及依赖决定）。
-# 上游 next 已修复 master 时代内核 7.3 的 FILES/DEPENDS 缺陷；全量编仍会拉入
-# 大量无关模块，所以默认关闭，确需完整 kmod 仓库时用 build_all_kmods 开启。
+# 该 target 的全部产物（各 target 的 kmod/vermagic 不同，分开存放）：
+#   * 全部机型镜像、全部可选内核模块（CONFIG_ALL_KMODS）与用户态软件包（CONFIG_ALL）；
+#   * SDK、ImageBuilder 与独立交叉工具链归档（CONFIG_SDK / CONFIG_IB / CONFIG_MAKE_TOOLCHAIN）。
+# 全量配置由 scripts/gen-config.py 固定写入，不再提供缩减编译范围的手动开关。
 #
 # 每台设备的镜像会在其自身 DEVICE_PACKAGES 之上追加以下软件包：
 #   luci-app-prism、luci-app-fwupdate、
@@ -54,18 +57,6 @@ on:
         description: '要构建的 ZWRT 引用（分支 / 标签 / 提交）'
         required: false
         default: 'next'
-      devices:
-        description: '指定机型 slug（空格分隔，留空表示构建全部机型）'
-        required: false
-        default: ''
-      build_packages:
-        description: '是否额外编出全量用户态软件包仓库'
-        type: boolean
-        default: false
-      build_all_kmods:
-        description: '是否额外全量编出内核模块（默认只编固件需要的）'
-        type: boolean
-        default: false
       release_tag:
         description: '发布标签（留空则自动使用 CI_<北京时间>）'
         required: false
@@ -81,7 +72,6 @@ concurrency:
 env:
   ZWRT_REPOSITORY: fxfall/ZWRT
   ZWRT_REF: ${{ github.event.inputs.ref || 'next' }}
-  DEVICES_INPUT: ${{ github.event.inputs.devices }}
   # GNU tar 的 configure 默认拒绝 root 用户，需要显式允许。
   FORCE_UNSAFE_CONFIGURE: "1"
   # GitHub 文件下载经 https://gh-proxy.com/ 加速。
@@ -150,203 +140,37 @@ jobs:
         run: python3 repo/scripts/gen-config.py --matrix zwrt-scan
 
   # -------------------------------------------------------------------------
-  # 先构建 SDK 的工具链与宿主机工具，把 staging_dir 缓存起来。
-  # 镜像构建 job 会解压这份缓存并注入工具链 stamp，跳过工具链重编。
-  # 缓存键只取工具链/宿主工具/目标与补丁的哈希，不随每次 ZWRT 提交失效。
-  # 全量软件包模式会选中 BPF 依赖包；宿主 LLVM 作为预编译 BPF 工具链，
-  # 避免在 SDK 作业里从源码编译 llvm-bpf（实测 60–86 分钟）。
-  # -------------------------------------------------------------------------
-  build-sdk:
-    name: 构建 SDK 工具链 (${{ matrix.target }})
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    runs-on: ubuntu-24.04
-    # 已改用宿主 LLVM 省去 llvm-bpf 源码编译；180 分钟是慢运行器上的安全余量。
-    timeout-minutes: 180
-    env:
-      ZWRT_TARGET: ${{ matrix.target }}
-      # 提交与构建日期统一取 prepare 的输出，不再在每个矩阵 job 重复解析。
-      ZWRT_SHA: ${{ needs.prepare.outputs.sha }}
-      ZWRT_SHA_SHORT: ${{ needs.prepare.outputs.short }}
-      # 上游 tools/compile 与 make world 通过 download.pl 调 curl，不读取 Git 代理；
-      # 用项目脚本接管下载，把 GitHub 文件请求改写到 RAW_GITHUB_PROXY 镜像。
-      DOWNLOAD_TOOL_CUSTOM: ${{ github.workspace }}/repo/scripts/download-tool.sh
-    steps:
-      - name: 检出本仓库
-        uses: actions/checkout@v7
-        with:
-          path: repo
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: 配置 GitHub 加速源与 Cargo 国内镜像
-        run: |
-          bash repo/scripts/configure-github-proxy.sh
-          bash repo/scripts/configure-cargo-mirror.sh
-
-      - name: 检出 ZWRT 源码
-        run: bash repo/scripts/checkout-zwrt.sh zwrt "${{ needs.prepare.outputs.sha }}"
-
-      # 工具链、宿主工具、include、内核头文件来源与本仓库补丁共同决定 SDK
-      # 缓存是否可复用。不把整个 ZWRT 提交放进 key，否则每周上游一有提交
-      # 缓存就必然失效。
-      #
-      # 本仓库补丁必须计入：scripts/patches 会改内核 7.3 的模块路径，若缓存里的
-      # 工具链与当前补丁不匹配，内核头文件可能与源码不一致。内核版本文件
-      # （kernel-*）与头文件补丁（patches-*）同理。
-      - name: 计算 SDK 缓存键
-        id: sdk-key
-        run: |
-          tool_hash=$(find zwrt/toolchain zwrt/tools zwrt/include -type f -print0 \
-            | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
-          target_hash=$( { \
-              find "zwrt/target/linux/${{ matrix.board }}" -type f -print0; \
-              find zwrt/target/linux/generic -maxdepth 1 -type f -name 'kernel-*' -print0; \
-              find zwrt/target/linux/generic -type f -path '*/patches-*/*' -print0; \
-              find repo/scripts/patches -type f -print0; \
-            } 2>/dev/null | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)
-          key="sdk-zwrt-v3-${{ matrix.id }}-${RUNNER_OS}-${RUNNER_ARCH}-aarch64_cortex-a53-${tool_hash:0:24}-${target_hash:0:12}"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "SDK 缓存键：$key"
-
-      - name: 恢复 SDK 缓存
-        id: sdk-cache
-        uses: actions/cache@v6
-        with:
-          path: sdk-cache
-          key: ${{ steps.sdk-key.outputs.key }}
-
-      # 安装宿主编译依赖，并把 apt 源切到中科大镜像。
-      - name: 安装宿主编译依赖
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: bash repo/scripts/install-deps.sh
-
-      # 全量模式会选中 bridger/qosify/unetd 等 BPF 包。这里把 install-deps.sh
-      # 安装的宿主 LLVM 登记为预编译 BPF 工具链（llvm-bpf/.llvm-version + bin），
-      # Kconfig 自动选择 USE_LLVM_PREBUILT，tools/compile 不再编 llvm-bpf。
-      - name: 配置宿主 LLVM 作为 BPF 工具链
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: bash repo/scripts/setup-host-llvm.sh zwrt
-
-      # 不恢复源码包缓存：make prepare 只需要工具链与宿主机工具的源码
-      # （约 250 MB），而构建 job 曾保存的 zwrt/dl 接近 10 GiB，恢复它反而更慢。
-      - name: 准备源码树（feeds 与 Aurora 主题）
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: bash repo/scripts/prepare-tree.sh zwrt
-
-      # 补丁要在这里应用：validate-config.sh 会校验 luci 主题等包是否被
-      # defconfig 裁剪，而 luci 的 BuildPackage 补丁缺失时这些包根本不存在。
-      # Aurora 默认主题只写 files/ 覆盖层，与工具链无关，留到镜像 job 再做。
-      - name: 应用上游修正补丁
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: bash repo/scripts/apply-patches.sh zwrt
-
-      - name: 安装固件验签公钥
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: bash repo/scripts/install-firmware-signing-key.sh zwrt
-
-      - name: 生成 .config
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        env:
-          BUILD_ALL_PACKAGES: ${{ github.event.inputs.build_packages == 'true' && '1' || '0' }}
-          BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
-          # 固件版本里的日期：沿用 prepare 用北京时间算好的值，避免各 job 跨日不一致
-          BUILD_DATE: ${{ needs.prepare.outputs.date }}
-        run: |
-          echo "全量用户态软件包: $([ "$BUILD_ALL_PACKAGES" = "1" ] && echo 开启 || echo 关闭)"
-          echo "全量内核模块: $([ "$BUILD_ALL_KMODS" = "1" ] && echo 开启 || echo 关闭)"
-          python3 repo/scripts/gen-config.py zwrt
-
-      - name: 校验配置并执行 defconfig
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: bash repo/scripts/validate-config.sh zwrt
-
-      # 只编工具链与宿主机工具，不要用 make prepare：
-      # prepare = .config + tools + toolchain + buildinfo，而 buildinfo 里的
-      # diffconfig 会经 BIN_DIR 触发 target/compile，把整个内核也编一遍。
-      # 实测 SDK job 因此多花约 10 分钟编内核，build job 又重编一次。
-      #
-      # 目标名是 <目录>/compile，不是 tools/stamp-compile —— 后者只是 Makefile
-      # 里的变量名（$(curdir)/stamp-compile），传给 make 会报「build failed」。
-      # 分成两个步骤：宿主机工具与交叉工具链各自耗时、失败点一目了然。
-      # 注意 Actions 的 timeout-minutes 约束的是整个 job，拆分步骤本身
-      # 不会重置计时；真正降低超时风险的是上面的宿主 LLVM 和 job 级 180 分钟余量。
-      - name: 编译宿主机工具
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: |
-          cd zwrt
-          # 上游 include/download.mk 会用 .config 里的空 CONFIG_DOWNLOAD_TOOL_CUSTOM
-          # 覆盖同名环境变量，必须以 make 命令行变量传入才能让 download.pl 使用镜像工具。
-          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" \
-            CONFIG_DOWNLOAD_TOOL_CUSTOM="$DOWNLOAD_TOOL_CUSTOM" tools/compile
-
-      - name: 编译交叉工具链
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: |
-          cd zwrt
-          make -j"$(( $(nproc) + 1 ))" IGNORE_ERRORS="n m" \
-            CONFIG_DOWNLOAD_TOOL_CUSTOM="$DOWNLOAD_TOOL_CUSTOM" toolchain/compile
-
-      - name: 打包 SDK 工具链缓存
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p sdk-cache
-          ( cd zwrt/staging_dir && tar -czf ../../sdk-cache/sdk-staging.tar.gz host toolchain-* )
-          ls -lh sdk-cache/sdk-staging.tar.gz
-
-      - name: 上传 SDK 缓存产物
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: sdk-${{ matrix.id }}
-          path: sdk-cache
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
-
-      - name: 写入任务摘要
-        if: always()
-        run: |
-          {
-            echo "### SDK 工具链"
-            echo ""
-            echo "| 项目 | 值 |"
-            echo "| :--- | :--- |"
-            echo "| 缓存键 | \`${{ steps.sdk-key.outputs.key }}\` |"
-            echo "| 缓存命中 | \`${{ steps.sdk-cache.outputs.cache-hit == 'true' && '是（跳过编译）' || '否（本次编译）' }}\` |"
-            echo "| ZWRT 提交 | \`${{ needs.prepare.outputs.sha }}\` |"
-            echo ""
-            if [ -f sdk-cache/sdk-staging.tar.gz ]; then
-              echo "缓存包：\`$(du -h sdk-cache/sdk-staging.tar.gz | cut -f1)\`"
-            else
-              echo "缓存包：本次命中缓存，未重新打包"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # -------------------------------------------------------------------------
-  # 单次构建：同一份 .config 编出全部机型镜像 + 全量软件包仓库，
-  # 保证镜像里的 kernel 与 kmod 包的 vermagic 完全一致。
-  # SDK job 已缓存工具链；这里解压后只编目标包、内核与镜像。
+  # 每次从零全量构建：不下载任何 SDK 缓存，也不注入工具链 stamp。
+  # 每个 target 在干净的工作区里直接跑完整 make world，依次编出 tools、
+  # toolchain、target、全部用户态软件包与内核模块，并在 target/install
+  # 阶段打包出镜像、SDK、ImageBuilder 与独立工具链归档。
+  # 同一份 .config 保证镜像里的 kernel 与 kmod 包 vermagic 完全一致。
   # -------------------------------------------------------------------------
   build:
-    name: 构建镜像与软件包 (${{ matrix.target }})
-    needs: [prepare, build-sdk]
+    name: 从零全量构建 (${{ matrix.target }})
+    needs: [prepare]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 720
     env:
       ZWRT_TARGET: ${{ matrix.target }}
       ZWRT_SHA: ${{ needs.prepare.outputs.sha }}
       ZWRT_SHA_SHORT: ${{ needs.prepare.outputs.short }}
-      # 与 build-sdk 相同：源码包下载统一经 GitHub 镜像，避免直连超时。
+      # 源码包下载统一经 GitHub 镜像，避免直连超时。
       DOWNLOAD_TOOL_CUSTOM: ${{ github.workspace }}/repo/scripts/download-tool.sh
       # 与全局 ZWRT_REF 相同：若输入是分支名则记录分支名，若是提交哈希则记录哈希。
       ZWRT_REF_RESOLVED: ${{ github.event.inputs.ref || 'next' }}
     steps:
+      # 自建 runner 的工作目录可能跨次复用。编译前显式删除所有构建产物、
+      # 源码树（连同 dl/、staging_dir/、build_dir/ 等）与旧版缓存目录，
+      # 保证本次从零开始，不读取上次构建遗留的任何文件。
+      - name: 清理上次构建残留
+        run: |
+          rm -rf zwrt out dist release-assets staging assets build.log
+          echo "已清理上次构建残留，本次从空工作目录开始全量构建"
+
       # 先检出本仓库，scripts/ 下的构建脚本都在这里；
       # 工作流默认不会自动检出触发它的仓库，缺了这一步所有脚本调用都会失败。
       - name: 检出本仓库
@@ -364,38 +188,6 @@ jobs:
       - name: 检出 ZWRT 源码
         # prepare 已把引用固化成 40 位哈希，所有 job 使用同一个提交
         run: bash repo/scripts/checkout-zwrt.sh zwrt "${{ needs.prepare.outputs.sha }}"
-
-      # SDK job 已把工具链与宿主机工具打包进 sdk-cache/sdk-staging.tar.gz。
-      # 优先复用 Gitea Actions 缓存；缓存未命中或未落盘时用本次运行的 artifact 兜底。
-      # 缓存键必须和 build-sdk matrix job 的完全一致（含目标 ID）。
-      - name: 计算 SDK 缓存键
-        id: sdk-key
-        run: |
-          tool_hash=$(find zwrt/toolchain zwrt/tools zwrt/include -type f -print0 \
-            | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
-          target_hash=$( { \
-              find "zwrt/target/linux/${{ matrix.board }}" -type f -print0; \
-              find zwrt/target/linux/generic -maxdepth 1 -type f -name 'kernel-*' -print0; \
-              find zwrt/target/linux/generic -type f -path '*/patches-*/*' -print0; \
-              find repo/scripts/patches -type f -print0; \
-            } 2>/dev/null | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)
-          key="sdk-zwrt-v3-${{ matrix.id }}-${RUNNER_OS}-${RUNNER_ARCH}-aarch64_cortex-a53-${tool_hash:0:24}-${target_hash:0:12}"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "SDK 缓存键：$key"
-
-      - name: 恢复 SDK 工具链缓存
-        id: sdk-cache
-        uses: actions/cache@v6
-        with:
-          path: sdk-cache
-          key: ${{ steps.sdk-key.outputs.key }}
-
-      - name: 下载 SDK 缓存产物
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: sdk-${{ matrix.id }}
-          path: sdk-artifact
 
       # 用固定密钥签名 apk 软件包索引。private-key.pem 写入构建树根目录后，
       # package/Makefile 发现它已存在，就不会再生成每次构建都不同的临时密钥；
@@ -423,26 +215,10 @@ jobs:
       - name: 安装宿主编译依赖
         run: bash repo/scripts/install-deps.sh
 
-      # 与 build-sdk 相同：全量模式用宿主 LLVM 作为预编译 BPF 工具链，
-      # 这里同样跳过 tools/llvm-bpf 的源码编译，并供后续 BPF 软件包编译使用。
+      # 全量模式始终会选中 BPF 依赖包：用宿主 LLVM 作为预编译 BPF 工具链，
+      # 跳过 tools/llvm-bpf 的源码编译，并供后续 BPF 软件包编译使用。
       - name: 配置宿主 LLVM 作为 BPF 工具链
         run: bash repo/scripts/setup-host-llvm.sh zwrt
-
-      # 只恢复、不保存。zwrt/dl 在完整构建后实测接近 10 GiB，缓存压缩与落盘
-      # 本身耗时；SDK 缓存才是真正省时间的那一份，由上面的 actions/cache 保存。
-      #
-      # 源码包经国内镜像与 gh-proxy.com 加速下载，比维护约 10 GiB 的大缓存划算。
-      # 保留 restore 是为了将来若手工放入一份精简的 dl 缓存能直接命中；
-      # 平时它就是一次快速 miss。
-      - name: 恢复下载的源码包缓存
-        uses: actions/cache/restore@v6
-        continue-on-error: true
-        with:
-          path: zwrt/dl
-          key: dl-zwrt-${{ github.run_id }}
-          restore-keys: |
-            dl-zwrt-
-            dl-
 
       - name: 准备源码树（feeds 与 Aurora 主题）
         run: bash repo/scripts/prepare-tree.sh zwrt
@@ -462,73 +238,14 @@ jobs:
 
       - name: 生成 .config
         env:
-          # 手动触发时取输入值；定时触发没有输入，按默认关闭全量用户态包。
-          BUILD_ALL_PACKAGES: ${{ github.event.inputs.build_packages == 'true' && '1' || '0' }}
-          # 内核模块默认只编固件需要的；全量编会拉入大量无关 kmod，拖长构建。
-          BUILD_ALL_KMODS: ${{ github.event.inputs.build_all_kmods == 'true' && '1' || '0' }}
           # 固件版本里的日期：沿用 prepare 用北京时间算好的值
           BUILD_DATE: ${{ needs.prepare.outputs.date }}
-        run: |
-          echo "全量用户态软件包: $([ "$BUILD_ALL_PACKAGES" = "1" ] && echo 开启 || echo 关闭)"
-          echo "全量内核模块: $([ "$BUILD_ALL_KMODS" = "1" ] && echo 开启 || echo 关闭)"
-          python3 repo/scripts/gen-config.py zwrt
+        # gen-config.py 固定开启 CONFIG_ALL、CONFIG_ALL_NONSHARED、CONFIG_ALL_KMODS
+        # 以及 CONFIG_SDK、CONFIG_IB、CONFIG_MAKE_TOOLCHAIN，不接受缩减范围的开关。
+        run: python3 repo/scripts/gen-config.py zwrt
 
       - name: 校验配置并执行 defconfig
         run: bash repo/scripts/validate-config.sh zwrt
-
-      # SDK 缓存里只有 staging_dir/host 与 toolchain-*，没有主构建树的
-      # build_dir stamp。这里解压后补上工具链与宿主机工具的 compile stamp，
-      # make 才会跳过这两段重编（工具链约 30 分钟，宿主工具约 5–10 分钟）。
-      #
-      # 两类 stamp 的路径不同：
-      #   工具链  staging_dir/toolchain-*/stamp/.gcc_final_installed、.toolchain_compile
-      #   宿主工具 staging_dir/host/stamp/.tools_compile_<启用列表>（名字随配置变）
-      # 宿主机工具的 stamp 名带 tools_enabled 后缀，无法硬编码，用通配符匹配。
-      #
-      # 全部用未来时间戳：checkout 出来的源码 mtime 比缓存里的 stamp 新，
-      # 不刷新就会判定为「源码已改动」而重编。
-      - name: 解压 SDK 工具链缓存并注入 stamp
-        run: |
-          sdk_tar=""
-          if [ -f sdk-cache/sdk-staging.tar.gz ]; then
-            sdk_tar="sdk-cache/sdk-staging.tar.gz"
-            echo "使用 Actions 缓存中的 SDK 工具链"
-          elif [ -f sdk-artifact/sdk-staging.tar.gz ]; then
-            sdk_tar="sdk-artifact/sdk-staging.tar.gz"
-            echo "使用本次运行 artifact 中的 SDK 工具链"
-          else
-            echo "::warning::未找到 SDK 工具链缓存，回退到完整工具链构建"
-          fi
-          if [ -n "$sdk_tar" ]; then
-            mkdir -p zwrt/staging_dir
-            tar -C zwrt/staging_dir -xzf "$sdk_tar"
-            tc_dir="$(find zwrt/staging_dir -maxdepth 1 -type d -name 'toolchain-*' | head -1)"
-            if [ -z "$tc_dir" ]; then
-              echo "::warning::SDK 缓存中没有 toolchain 目录，回退到完整工具链构建"
-            else
-              mkdir -p "$tc_dir/stamp" zwrt/tmp
-              touch zwrt/tmp/.build
-              touch "$tc_dir/stamp/.gcc_final_installed" "$tc_dir/stamp/.toolchain_compile"
-
-              # 宿主工具 stamp：命中则 tools/compile 整体跳过
-              host_stamp_dir="zwrt/staging_dir/host/stamp"
-              host_stamps=()
-              if [ -d "$host_stamp_dir" ]; then
-                mapfile -t host_stamps < <(find "$host_stamp_dir" -maxdepth 1 \
-                  -type f -name '.tools_compile*')
-              fi
-              if [ ${#host_stamps[@]} -gt 0 ]; then
-                echo "复用宿主工具缓存（${#host_stamps[@]} 个 stamp）"
-              else
-                echo "::warning::SDK 缓存中没有宿主工具 stamp，宿主工具将重编"
-              fi
-
-              touch -d "2037-01-01 00:00:00" zwrt/tmp/.build \
-                "$tc_dir/stamp/.gcc_final_installed" "$tc_dir/stamp/.toolchain_compile" \
-                ${host_stamps[@]+"${host_stamps[@]}"}
-              echo "已注入 SDK stamp，make world 将跳过工具链与宿主工具重编"
-            fi
-          fi
 
       - name: 预下载源码包
         # 失败不会中断构建，脚本会列出失败清单。全局 env 已配置
@@ -548,7 +265,7 @@ jobs:
         continue-on-error: true
         run: bash repo/scripts/diagnose-kernel.sh zwrt build.log
 
-      - name: 收集固件镜像
+      - name: 收集固件镜像与构建工具归档
         run: bash repo/scripts/collect-images.sh zwrt out/images/${{ matrix.target }}
 
       - name: 打包软件包与内核模块仓库
@@ -557,7 +274,7 @@ jobs:
           BUILD_DATE: ${{ needs.prepare.outputs.date }}
         run: bash repo/scripts/pack-packages.sh zwrt dist/${{ matrix.target }}
 
-      - name: 上传镜像产物
+      - name: 上传镜像与构建工具产物
         uses: actions/upload-artifact@v7
         with:
           name: images-${{ matrix.id }}
@@ -602,12 +319,17 @@ jobs:
             echo "| 内核版本 | \`${ZWRT_KVER:-?}\` |"
             echo "| vermagic | \`${ZWRT_VERMAGIC:-?}\` |"
             echo "| make world 退出码 | \`${{ steps.build.outputs.rc }}\` |"
-            echo "| SDK 缓存 | \`${{ steps.sdk-key.outputs.key }}\` |"
+            echo "| 构建方式 | 每次从零全量构建，不复用跨次缓存 |"
             echo ""
             echo "**固件镜像**（$(find out/images -type f \( -name '*.bin' -o -name '*.itb' \) 2>/dev/null | wc -l) 个）"
             echo ""
             echo '```'
-            find out/images -type f -printf '%P\n' 2>/dev/null | sort || echo "无产物"
+            find out/images -type f \( -name '*.bin' -o -name '*.itb' \) -printf '%P\n' 2>/dev/null | sort || echo "无产物"
+            echo '```'
+            echo "**构建工具归档**（$(find out/images -type f -name '*.tar.zst' 2>/dev/null | wc -l) 个）"
+            echo ""
+            echo '```'
+            find out/images -type f -name '*.tar.zst' -printf '%P\n' 2>/dev/null | sort || echo "无产物"
             echo '```'
             echo "**软件包**（$(find dist -type f -name '*.apk' 2>/dev/null | wc -l) 个）"
             echo ""
@@ -622,7 +344,8 @@ jobs:
 
 
   # -------------------------------------------------------------------------
-  # 发布：把镜像与软件包发布为 Gitea Release，同时推送到 ci-artifact 分支。
+  # 发布：把镜像、软件包与构建工具归档发布为 Gitea Release，
+  # 同时把固件、元数据与软件源推送到 ci-artifact 分支。
   #
   # 两件事合并在同一个 job 里：它们都要下载同一批 artifact、读同一份
   # build-meta.env，拆成两个 job 等于把相同的下载与准备重复一遍，
@@ -639,7 +362,7 @@ jobs:
       needs.build.result == 'success' &&
       !cancelled()
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
     permissions:
       contents: write
     env:
@@ -659,11 +382,14 @@ jobs:
           bash repo/scripts/configure-cargo-mirror.sh
 
       # 发布签名使用独立的 Ed25519 固件密钥；这里按锁定提交编译 usign，
-      # 不依赖 Ubuntu 软件源是否提供该工具。
+      # 不依赖 Ubuntu 软件源是否提供该工具。FORCE=1 保证每次都重新编译，
+      # 不复用 $RUNNER_TEMP 中可能由上次运行遗留的可执行文件。
       - name: 准备 usign 签名验签工具
+        env:
+          FORCE: "1"
         run: bash repo/scripts/build-usign-host.sh "$RUNNER_TEMP/zwrt-usign/usign"
 
-      - name: 下载镜像产物
+      - name: 下载镜像与构建工具产物
         uses: actions/download-artifact@v8
         with:
           pattern: images-*
@@ -715,7 +441,7 @@ jobs:
       # 发布用 assets/：compose-release.sh 会把文件展平到根目录并生成校验和，
       # 因此必须先复制一份，不能直接对下面分支步骤要用的目录动手。
       #
-      # 用硬链接副本（cp -al）而不是 cp -a：产物约 800 MB，整份复制白占磁盘
+      # 用硬链接副本（cp -al）而不是 cp -a：全量产物很大，整份复制白占磁盘
       # 与时间。硬链接让两边指向同一份数据，compose 的 mv 只是移动目录项，
       # 不会改动文件内容；publish-release.sh 也只读取。
       - name: 整理发布产物并生成校验和
@@ -759,7 +485,8 @@ jobs:
         run: |
           rm -rf staging
           cp -al assets staging
-          echo "镜像 $(find staging/images -type f | wc -l) 个"
+          echo "镜像与构建工具归档 $(find staging/images -type f | wc -l) 个"
+          echo "其中 SDK/ImageBuilder/工具链 tar.zst $(find staging/images -type f -name '*.tar.zst' | wc -l) 个"
           echo "Target 包 $(find staging/packages -type f -name '*.apk' ! -path '*/kmods/*' | wc -l) 个"
           echo "kmod $(find staging/packages -type f -name '*.apk' -path '*/kmods/*' | wc -l) 个"
           find staging/packages -type f -name build-meta.env | sort
@@ -803,9 +530,11 @@ jobs:
             echo "**分支内容**"
             echo ""
             echo '```'
-            for d in images packages; do
-              [ -d "staging/$d" ] && printf '%-8s %s 个文件\n' "$d" "$(find "staging/$d" -type f | wc -l)"
-            done
+            # 分支只收固件、元数据与软件源；SDK/ImageBuilder/工具链归档只随 Release 发布。
+            branch_images=$(find staging/images -type f ! -name '*.tar.zst' 2>/dev/null | wc -l)
+            branch_packages=$(find staging/packages -type f 2>/dev/null | wc -l)
+            [ -d staging/images ] && printf '%-8s %s 个文件\n' images "$branch_images"
+            [ -d staging/packages ] && printf '%-8s %s 个文件\n' packages "$branch_packages"
             echo '```'
             if [ -f release-assets/sha256sums.txt ]; then
               echo "校验和：\`sha256sums.txt\`（$(wc -l < release-assets/sha256sums.txt) 项）"
